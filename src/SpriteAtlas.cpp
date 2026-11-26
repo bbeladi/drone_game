@@ -231,6 +231,44 @@ void drawKamikaze(Canvas& c, int f, bool led) {
     c.set(static_cast<int>(m) + 12, static_cast<int>(m), team(255));   // fuse light
 }
 
+// Kamikaze Factory, seen from above, drawn upright (not rotated in game).
+// f = smoke puff frame, led = "drone ready" light.
+void drawFactory(Canvas& c, int f, bool led) {
+    const Px kConcrete = rgb(78, 82, 88), kConcreteHi = rgb(104, 108, 114), kSmoke = rgb(150, 152, 158);
+    // Concrete pad.
+    c.rect(0, 2, 30, 28, kOutline);
+    c.rect(1, 3, 28, 26, kConcrete);
+    c.rect(1, 3, 28, 1, kConcreteHi);
+    // Main hall: corrugated team-colored roof.
+    c.rect(2, 7, 21, 19, kOutline);
+    c.rect(3, 8, 19, 17, team(150));
+    for (int x = 4; x < 22; x += 3) c.rect(x, 8, 1, 17, team(110));
+    c.rect(3, 8, 19, 1, team(210));
+    // Launch rail across the roof with a parked-drone cradle.
+    c.rect(3, 11, 19, 3, kOutline);
+    c.rect(3, 12, 19, 1, kSteel);
+    c.rect(16, 10, 5, 5, kSteelDark);
+    c.frame(16, 10, 5, 5, kOutline);
+    // Hangar door with hazard stripes.
+    c.rect(6, 21, 13, 6, kOutline);
+    c.rect(7, 22, 11, 4, kSteelDark);
+    for (int x = 7; x < 18; ++x) c.set(x, 25, ((x / 2) % 2) ? kYellow : kBlack);
+    for (int y = 22; y < 25; ++y) c.rect(7, y, 11, 1, (y % 2) ? kSteelDark : kArm);
+    // Ready light on the roof.
+    c.rect(8, 16, 5, 4, kOutline);
+    c.rect(9, 17, 3, 2, led ? kLedOn : kLedOff);
+    // Smokestack (top right) with an animated smoke puff.
+    c.disc(25.5f, 9.5f, 3.6f, kOutline);
+    c.disc(25.5f, 9.5f, 2.7f, kSteelDark);
+    c.disc(25.5f, 9.5f, 1.5f, kBlack);
+    const float py = 5.0f - f * 1.5f, pr = 1.6f + f * 0.6f;
+    c.disc(25.5f + f * 0.7f, py, pr, kSmoke);
+    // Fuel tank (bottom right).
+    c.disc(25.5f, 22.5f, 3.2f, kOutline);
+    c.disc(25.5f, 22.5f, 2.4f, kYellow);
+    c.set(24, 21, rgb(255, 240, 150));
+}
+
 // ---------------------------------------------------------------- enemy types
 void drawEnemyBasic(Canvas& c, int f, bool led)  { drawQuad(c, {6, 5, 5, 2.5f, 1, 1, false, false}, f, led); }
 void drawEnemyScout(Canvas& c, int f, bool led)  { drawQuad(c, {5, 3, 5.5f, 2.0f, 1, 1, false, false}, f, led); }
@@ -295,6 +333,7 @@ int artSize(int sprite) {
         case SPR_ENEMY_TANK:   return 20;
         case SPR_ENEMY_SWARM:  return 8;
         case SPR_ENEMY_BOSS:   return 30;
+        case SPR_FACTORY:      return 30;
         case SPR_EXPLOSION:    return 32;
         default:               return 32;
     }
@@ -304,7 +343,7 @@ std::vector<uint8_t> buildAtlas() {
     std::vector<uint8_t> img(static_cast<size_t>(kAtlasW) * kAtlasH * 4, 0);
     typedef void (*DrawFn)(Canvas&, int, bool);
     const DrawFn fns[SPR_EXPLOSION] = {drawMiner, drawGunner, drawBomb, drawKamikaze, drawEnemyBasic,
-                                       drawEnemyScout, drawEnemyTank, drawEnemySwarm, drawEnemyBoss};
+                                       drawEnemyScout, drawEnemyTank, drawEnemySwarm, drawEnemyBoss, drawFactory};
     for (int s = 0; s < SPR_COUNT; ++s) {
         const int frames = s == SPR_EXPLOSION ? kExplosionFrames : kFramesPerSprite;
         const int S = artSize(s);
@@ -333,7 +372,8 @@ bool dumpAtlasPng(const char* path, int scale) {
             const uint8_t* p = &src[(static_cast<size_t>(sy) * kAtlasW + sx) * 4];
             uint8_t* o = &out[(static_cast<size_t>(y) * W + x) * 4];
             const int cell = (sy / kCell) * kCols + sx / kCell;
-            const bool enemy = cell / kFramesPerSprite >= SPR_ENEMY_BASIC;
+            const int spr = cell / kFramesPerSprite;
+            const bool enemy = spr >= SPR_ENEMY_BASIC && spr <= SPR_ENEMY_BOSS;
             const float* tint = enemy ? cfg::kEnemyTint : cfg::kFriendlyTint;
             const bool gridLine = (x % (kCell * scale) == 0) || (y % (kCell * scale) == 0);
             if (p[3] == 0) {

@@ -9,6 +9,7 @@
 // Layout: 8 x 8 grid of 32x32 cells in a 256x256 RGBA texture.
 // Each drone sprite has 6 animation frames in consecutive cells:
 //   frame = rotorFrame (0..2) + (ledOn ? 0 : 3)
+// (the Kamikaze Factory uses the same scheme: smoke frame 0..2, ready light on/off)
 // so cell = sprite * kFramesPerSprite + frame. The explosion uses frames 0..3.
 //
 // Pixel encoding (read by the sprite shader):
@@ -31,7 +32,8 @@ constexpr int kExplosionFrames = 4;
 enum Sprite {
     SPR_MINER, SPR_GUNNER, SPR_BOMB, SPR_KAMIKAZE,
     SPR_ENEMY_BASIC, SPR_ENEMY_SCOUT, SPR_ENEMY_TANK, SPR_ENEMY_SWARM, SPR_ENEMY_BOSS,
-    SPR_EXPLOSION,
+    SPR_FACTORY,     // Kamikaze Factory building (SPR_KAMIKAZE is the drone it launches)
+    SPR_EXPLOSION,   // last: only 4 frames, fills the final cells of the 8x8 sheet
     SPR_COUNT
 };
 

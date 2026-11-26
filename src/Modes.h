@@ -19,8 +19,12 @@ private:
 
 // Headless: plays the same seeded game at 1/2/4/8 threads, grid and brute
 // force, and checks that every final checksum matches (grid and brute force
-// are bit-identical too). Writes round_log.csv.
-int runSelfTest(uint64_t seed, int ticks);
+// are bit-identical too). Writes round_log.csv + selftest.replay (Hard) or
+// round_log_<mode>.csv + selftest_<mode>.replay (Calm / Warfare).
+int runSelfTest(uint64_t seed, int ticks, cfg::Difficulty difficulty = cfg::Difficulty::Hard);
+
+// "calm" / "hard" / "warfare" (case-insensitive) -> difficulty; false if unknown.
+bool parseDifficulty(const char* text, cfg::Difficulty& out);
 
 // Headless: replays a recorded game at 1/2/4/8 threads and compares checksums.
 int runReplay(const std::string& file);

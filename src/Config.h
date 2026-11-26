@@ -47,9 +47,9 @@ struct DroneDef {
     const char* name;
     const char* description;
     int   cost;
-    float range;            // targeting range (Kamikaze: dive search range)
-    float damage;           // per bullet / per explosion
-    float fireInterval;     // seconds between shots
+    float range;            // targeting range (Kamikaze Factory: strike radius around its beacon)
+    float damage;           // per bullet / per explosion (Kamikaze: direct hit; splash = damage * kFactorySplashFrac)
+    float fireInterval;     // seconds between shots (Kamikaze Factory: seconds to build one drone)
     int   pierce;           // enemies a bullet can hit
     float blastRadius;      // Bomb / Kamikaze splash radius
     float projectileSpeed;  // bullet / shell / dive speed (units/s)
@@ -63,7 +63,7 @@ constexpr DroneDef kDrones[DRONE_TYPE_COUNT] = {
     {"Miner",    "Generates crystals over time",     150,   0.f,  0.f, 0.00f, 0,  0.f,   0.f, 1.5f, 40.f, 1.00f, 0.82f, 0.25f},
     {"Gunner",   "Fast single-target shots",         100, 150.f,  4.f, 0.25f, 1,  0.f, 900.f, 0.0f,  0.f, 0.30f, 0.80f, 1.00f},
     {"Bomb",     "Slow splash damage vs groups",     175, 170.f,  8.f, 1.40f, 0, 55.f, 420.f, 0.0f,  0.f, 1.00f, 0.55f, 0.20f},
-    {"Kamikaze", "One use: activate, dive, explode", 120, 220.f, 60.f, 0.00f, 0, 90.f, 700.f, 0.0f,  0.f, 0.85f, 0.35f, 1.00f},
+    {"Kamikaze Factory", "Sends kamikaze drones to its beacon", 300, 130.f, 150.f, 6.00f, 0, 80.f, 500.f, 0.0f, 0.f, 0.85f, 0.35f, 1.00f},
 };
 
 // ----------------------------------------------------------------- Upgrades
@@ -76,7 +76,8 @@ enum Stat {
     STAT_PIERCE_ADD,     // pierce += v
     STAT_BLAST_ADD,      // blast radius += v
     STAT_MINE_RATE_ADD,  // crystals/s += v
-    STAT_STORAGE_ADD     // storage += v
+    STAT_STORAGE_ADD,    // storage += v
+    STAT_CAPACITY_ADD    // Kamikaze Factory hangar slots += v
 };
 struct Mod     { Stat stat; float value; };
 struct TierDef { const char* name; int cost; Mod a; Mod b; };
@@ -122,17 +123,17 @@ constexpr DroneUpgrades kUpgrades[DRONE_TYPE_COUNT] = {
                             {"Twin Racks",   210, {STAT_INTERVAL_MUL, 0.75f}, NO_MOD},
                             {"Bomb Bay",     420, {STAT_INTERVAL_MUL, 0.60f}, {STAT_RANGE_ADD, 30.f}}}},
     }},
-    // Kamikaze
+    // Kamikaze Factory (range = beacon strike radius, interval = build time)
     {3, {
-        {"Big Bang",   {{"Bigger Charge", 80, {STAT_BLAST_ADD, 25.f}, NO_MOD},
-                        {"Shockwave",    150, {STAT_BLAST_ADD, 30.f}, NO_MOD},
-                        {"Nova",         300, {STAT_BLAST_ADD, 45.f}, NO_MOD}}},
-        {"Warhead",    {{"Dense Core",    90, {STAT_DAMAGE_MUL, 1.5f}, NO_MOD},
-                        {"Shaped Charge",170, {STAT_DAMAGE_MUL, 1.6f}, NO_MOD},
-                        {"Annihilator",  340, {STAT_DAMAGE_MUL, 2.0f}, NO_MOD}}},
-        {"Long Sight", {{"Sensors",       60, {STAT_RANGE_ADD, 60.f}, NO_MOD},
-                        {"Radar",        120, {STAT_RANGE_ADD, 80.f}, NO_MOD},
-                        {"Satellite",    240, {STAT_RANGE_ADD, 120.f}, NO_MOD}}},
+        {"Big Bang",      {{"Bigger Charge", 120, {STAT_BLAST_ADD, 20.f}, NO_MOD},
+                           {"Shockwave",     220, {STAT_BLAST_ADD, 25.f}, NO_MOD},
+                           {"Nova",          420, {STAT_BLAST_ADD, 40.f}, NO_MOD}}},
+        {"Warhead",       {{"Dense Core",    150, {STAT_DAMAGE_MUL, 1.5f}, NO_MOD},
+                           {"Shaped Charge", 280, {STAT_DAMAGE_MUL, 1.6f}, NO_MOD},
+                           {"Annihilator",   520, {STAT_DAMAGE_MUL, 2.0f}, NO_MOD}}},
+        {"Assembly Line", {{"Conveyor",      130, {STAT_INTERVAL_MUL, 0.80f}, NO_MOD},
+                           {"Robot Arms",    250, {STAT_INTERVAL_MUL, 0.75f}, {STAT_RANGE_ADD, 40.f}},
+                           {"Mega Plant",    480, {STAT_INTERVAL_MUL, 0.60f}, {STAT_CAPACITY_ADD, 2.f}}}},
     }},
 };
 
@@ -188,7 +189,14 @@ constexpr float kSwarmBurstInterval    = 0.06f;
 constexpr float kBulletRadius     = 3.0f;
 constexpr float kBulletRangeMul   = 1.3f;   // bullet lifetime = range * this / speed
 constexpr int   kMaxPierce        = 8;
-constexpr float kKamikazeHitDist  = 6.0f;
+constexpr float kKamikazeHitDist  = 6.0f;   // kamikaze drone hits when this close to its target's edge
+
+// Kamikaze Factory: builds drones (one per fireInterval) into a hangar and launches
+// them at the first enemy inside its beacon's strike radius (range).
+constexpr int   kFactoryHangar      = 2;      // ready drones it can hold (base)
+constexpr float kFactorySplashFrac  = 0.5f;   // splash damage = direct-hit damage * this
+constexpr float kFactoryLaunchGap   = 0.35f;  // seconds between two launches from one factory
+constexpr float kKamikazeLoiterR    = 36.0f;  // circle radius over the beacon while waiting for a target
 constexpr float kExplosionFxTime  = 0.35f;
 constexpr float kDropFxSpeed      = 700.0f;
 

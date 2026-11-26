@@ -32,7 +32,7 @@ and each unit has its own upgrade paths. Enemy waves follow paths to the Core.
 
 | Original proposal | Current design |
 |---|---|
-| Attack beacon | Gunner, Bomb, and Kamikaze Drones |
+| Attack beacon | Gunner and Bomb Drones, and the Kamikaze Factory's strike beacon |
 | Defend beacon | No dedicated unit. Gunner and Bomb Drones placed along the path near the Core do the defending |
 | Harvest beacon (drones mine crystal fields) | Miner Drone (generates crystals) |
 | Buying beacons and upgrades between rounds | Build-phase shop and per-drone upgrade paths |
@@ -42,10 +42,31 @@ and each unit has its own upgrade paths. Enemy waves follow paths to the Core.
 
 ## Gameplay
 
+**Difficulty.** START GAME opens a difficulty select screen (click a card, press
+`1`/`2`/`3`, or use Up/Down + Enter; Esc goes back). The mode shows in the top-left
+corner of the map (`MODE: WARFARE`) and Restart keeps it.
+
+| | Calm | Hard | Warfare |
+|---|---|---|---|
+| Enemies per wave | 0.6× | 1.0× | 2.5× |
+| Enemy speed / HP | 0.75× / 0.7× | 1.0× | 1.5× / 1.8× |
+| Core damage per enemy | 0.5× | 1.0× | 2.0× |
+| Enemy armor | 0.5× | 1.0× | 1.5× |
+| Spawn rate within a wave | 0.7× | 1.0× | 2.0× |
+| Per-round growth | 0.6× | 1.0× | 1.5× |
+| Scouts / Tanks / Swarms first appear | 1 round later | normal | 1 round earlier |
+| Boss split children | 0.5× | 1.0× | 1.5× |
+| Core HP | 150 | 100 | 80 |
+| Starting crystals, kill drops, round bonus | 1.5× / 1.3× / 1.3× | 1.0× | 0.8× |
+| Auto-start delay ("time between waves") | 4.5 s | 3 s | 1.2 s |
+
+Hard is the base balance in `Config.h`, unchanged. All presets live in
+**`src/Difficulty.h`**.
+
 **Rounds.** Each game alternates between a **build phase** and a **round**:
 1. During the build phase you place, upgrade, and sell drones. Press
    **Start Round** (or Space) when you're ready. Turn on **Auto start** (the
-   `Auto` button or A) to start each round automatically 3 s (game time) into
+   `Auto` button or A) to start each round automatically 3 s (game time, scaled by difficulty) into
    the build phase; the countdown shows on the Start Round button and freezes
    while paused.
 2. During the round, enemies spawn at the left edge and follow the paths to the
@@ -64,7 +85,7 @@ everything spent on that drone.
 | Miner | 150 | Generates 1.5 crystals/s, up to 40 per phase. Deposited automatically | Deep Drill (rate), Cargo Bay (storage) |
 | Gunner | 100 | Fast single-target fire (4 shots/s, 4 dmg), medium range | Rapid Fire, Long Barrel (range + dmg), Piercing |
 | Bomb | 175 | Slow explosive shells (8 splash dmg, blast radius 55) | Wide Payload, Heavy Ordnance, Fast Loader |
-| Kamikaze | 120 | One use. Select it and press K / ACTIVATE: it dives at the first enemy in range, destroys it, and deals 60 splash damage | Big Bang (blast), Warhead (damage), Long Sight (range) |
+| Kamikaze Factory | 300 | A building. After placing it you click again to plant its **beacon** (a light stick, anywhere on the map; move it any time with MOVE BEACON / B). It builds a kamikaze drone every 6 s into a 2-slot hangar and launches one at the first enemy inside the beacon's 130 radius. Drones fly over everything at 500 speed, re-target inside the circle if their target dies, circle the beacon while it's empty, and explode on impact: 150 to the target + 75 splash (radius 80) | Big Bang (blast), Warhead (damage), Assembly Line (build speed, beacon radius, +2 hangar) |
 
 **Enemy types** (HP and speed scale up every round):
 
@@ -89,11 +110,11 @@ and supply crates. Every enemy road leads to the gate in its front wall, and
 the whole compound is off-limits for building. The base starts smoking and
 then burning as it takes damage.
 
-**Win / lose.** Enemies that get through the gate damage the base (100 HP). At
+**Win / lose.** Enemies that get through the gate damage the base (100 HP on Hard). At
 0 HP the game is over. Score comes from destroyed enemies plus 100 × round for every
 round cleared.
 
-All balance numbers are in **`src/Config.h`**.
+All balance numbers are in **`src/Config.h`**; the per-mode multipliers are in **`src/Difficulty.h`**.
 
 ## Measurable results
 
@@ -146,7 +167,7 @@ timed. Each tick runs these phases:
 5. **Splash damage** (`parallel for` over enemies): each enemy adds up the
    explosions that cover it.
 6. **Serial resolve** in fixed index order: damage, kills, crystal drops, boss
-   splits, Core hits, Kamikaze dives, firing, Miner output, then removing dead
+   splits, Core hits, kamikaze impacts, firing / factory launches, Miner output, then removing dead
    entities in a stable order and spawning new ones.
 
 **Spatial grid.** Flat arrays (cell start offsets plus entity indices) rebuilt
@@ -212,14 +233,16 @@ $cmake = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7
 | `--seed N` | fixed map/game seed (default: random each game; test modes use 12345) |
 | `--threads N` | OpenMP thread count (default: all logical cores) |
 | `--no-grid` | start with brute-force sensing |
-| `--selftest` | headless bot game at 1/2/4/8 threads, grid and brute force; checks determinism and writes `round_log.csv` and `selftest.replay` |
+| `--selftest` | headless bot game at 1/2/4/8 threads, grid and brute force; checks determinism and writes `round_log.csv` and `selftest.replay` (Hard) or `round_log_<mode>.csv` and `selftest_<mode>.replay` |
+| `--difficulty D` | `calm`, `hard` (default) or `warfare` for `--selftest` and `--preview`; `--selftest --difficulty all` runs all three |
 | `--ticks N` | game ticks for `--selftest` (default 20000 ≈ 5.5 min) |
-| `--replay FILE` | headless replay of a recorded game at 1/2/4/8 threads. Every game you play is saved to `last_game.replay` |
+| `--replay FILE` | headless replay of a recorded game at 1/2/4/8 threads. Every game you play is saved to `last_game.replay` (the file records the difficulty; older files without it replay as Hard) |
 | `--benchmark` | benchmark mode; writes `benchmark_results.csv` |
 | `--bench-frames N` | measured frames per benchmark configuration (default 240) |
 | `--bench-autoclose` | close the window when the benchmark finishes |
 | `--dump-atlas FILE` | write the pixel-art sprite sheet to a PNG (4× preview) and exit |
-| `--screenshot FILE` | with `--benchmark`: save a screenshot after 2 s and exit |
+| `--screenshot FILE` | with `--benchmark` or `--preview`: save a screenshot after 2 s and exit |
+| `--preview WHAT` | `difficulty`: open on the difficulty select screen. `play`: on seed 12345 (or `--seed`), the self-test bot plays until `--preview-round N` (default 6) has been running `--preview-seconds S` (default 7), then the game is shown |
 
 The command-line modes skip the main menu.
 
@@ -228,11 +251,12 @@ The command-line modes skip the main menu.
 | Input | Action |
 |---|---|
 | Left click | shop entry / place drone / select a placed drone / buttons |
+| `1` `2` `3`, Up/Down + Enter | difficulty select screen: Calm / Hard / Warfare (Esc: back) |
 | Right click | cancel placement / deselect |
-| `1` `2` `3` `4` | pick Miner / Gunner / Bomb / Kamikaze |
+| `1` `2` `3` `4` | pick Miner / Gunner / Bomb / Kamikaze Factory (factory: click the spot, then click where its beacon goes) |
 | Shift + click | place several of the same drone |
 | `Space` | start the round |
-| `K` | activate the selected Kamikaze |
+| `B` | move the selected factory's beacon (then click the map) |
 | `Z` `X` `C` | upgrade path 1 / 2 / 3 of the selected drone |
 | `Delete` | sell the selected drone |
 | `F` | fast-forward (3×) |
@@ -257,10 +281,10 @@ panel on the right.
 | 3 | Seeded map (Core, 1–3 spawn paths), shape renderer | ✅ Built (needs play-test) |
 | 4 | Enemy types, path following, waves, boss split, Core damage, build phase / Start | ✅ Built (needs play-test) |
 | 5 | Mouse placement, selling, Gunner Drone, projectiles | ✅ Built (needs play-test) |
-| 6 | Bomb and Kamikaze Drones, splash damage | ✅ Built (needs play-test) |
+| 6 | Bomb Drone, Kamikaze Factory + strike beacon, splash damage | ✅ Built (factory reworked; needs play-test) |
 | 7 | Economy: Miner Drone, crystal drops, round bonus, score | ✅ Built (needs play-test) |
 | 8 | Upgrade paths for all drones | ✅ Built (needs play-test) |
 | 9 | GUI: main menu, help, pause, game over, shop panel, upgrade panel, HUD | ✅ Built (needs play-test) |
 | 10 | Fixed-seed record/replay and determinism verification | ✅ Done (`--selftest` and `--replay` pass) |
 | 11 | Benchmark mode with live results and CSV | ✅ Done (short run verified) |
-| 12 | Balance, polish, report | In progress: pixel-art sprite atlas done; battlefield scenery + walled home base written (needs build + play-test) |
+| 12 | Balance, polish, report | In progress: pixel-art sprite atlas done; battlefield scenery + walled home base done; difficulty modes (Calm / Hard / Warfare) built, self-test passes on all three (needs play-test) |

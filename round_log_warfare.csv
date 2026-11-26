@@ -1,0 +1,3 @@
+round,enemies_spawned,total_enemy_hp,hp_multiplier,speed_multiplier,score,crystals,enemies_destroyed,core_health,cleared
+1,28,504,1,1,260,168,16,56,1
+2,43,875.268,1.186,1.0225,330,72,23,0,0

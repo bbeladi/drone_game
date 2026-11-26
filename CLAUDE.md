@@ -28,8 +28,15 @@ and flags). `PROPOSAL.md` (old ASCII design) is superseded.
     round), deposited automatically.
   - **Gunner**: fast single-target bullets with pierce.
   - **Bomb**: shells with splash damage.
-  - **Kamikaze**: one use. Activate (K / button) → armed → dives at the first
-    enemy in range (furthest along its path), kills it, splashes the rest, and is removed.
+  - **Kamikaze Factory** (`DRONE_KAMIKAZE`; sprite `SPR_FACTORY`): a building
+    with a **beacon** (light stick) placed anywhere on the map (2-click
+    placement; `CMD_PLACE` carries `bx, by`; `CMD_SET_BEACON` moves it, free,
+    any time). Builds one drone per `fireInterval` into a hangar
+    (`stats.capacity`, base `kFactoryHangar`) and launches one (gap
+    `kFactoryLaunchGap`) at the first enemy within `range` of the beacon.
+    The drone (`PROJ_KAMIKAZE`, sprite `SPR_KAMIKAZE`) homes on its target,
+    re-targets inside the beacon zone, circles the beacon when empty, and on
+    impact deals `damage` + splash `damage * kFactorySplashFrac` in `blastRadius`.
 - **Enemies**: Drone (basic), Scout (fast), Tank (armored), Swarmling (huge
   bursts), and a Boss every 5 rounds that splits into Scouts and Swarmlings.
   They only damage the Core.
@@ -38,13 +45,24 @@ and flags). `PROPOSAL.md` (old ASCII design) is superseded.
 - **Economy**: crystals from Miners, enemy drops (credited immediately on kill;
   the flying crystal is visual only), and the round bonus.
 - **UI**:
-  - Main menu (Start / How to Play / Exit).
+  - Main menu (Start / How to Play / Exit). Start → difficulty select
+    (Calm / Hard / Warfare + Back; mouse, 1/2/3, Up/Down + Enter, Esc).
+  - `MODE: <name>` badge in the top-left corner of the map.
   - Help screen.
   - Esc pause menu (Resume / How to Play / Main Menu / Exit).
   - Game-over screen (Restart / Main Menu).
   - Left panel: round, Core HP, crystals, score, Start Round, shop, perf box.
   - Right panel: selected drone's upgrades, sell, and activate.
-- **All balance values live in `src/Config.h`.**
+- **All balance values live in `src/Config.h`.** Difficulty presets
+  (`Difficulty` enum + `DifficultySettings`) live in `src/Difficulty.h` as
+  multipliers on Config.h. **Hard = all 1.0 = the base balance**, so its
+  self-test checksum must stay the same as the base game's.
+- **Difficulty** is chosen per game (`Simulation::newGame(seed, difficulty)`),
+  fixed for the whole game, and written to replay files (`difficulty <id>`;
+  a missing line means Hard). It scales: enemy count, speed, HP, Core damage,
+  armor, spawn rate, per-round growth, the first round for Scouts/Tanks/Swarms,
+  boss split size, Core HP, starting crystals, kill drops, round bonus, and the
+  auto-start delay (UI only).
 
 ## Measurable results (graded; keep these exactly. Same text as README.md)
 - Average swarm update time per frame (ms) at 1, 2, 4, and 8 threads, for 1,000, 2,500, and 5,000 total drones, using a test mode that spawns a fixed number of drones.
@@ -69,13 +87,15 @@ and flags). `PROPOSAL.md` (old ASCII design) is superseded.
 4. `swapNext()`, then **serial `resolve()`** in index order:
    1. splash damage
    2. bullet hits
-   3. shell explosions
+   3. shell explosions + kamikaze impacts
    4. deaths (drops, score, boss splits) and Core hits
-   5. Kamikaze
-   6. firing and Miner output
-   7. stable compaction
-   8. spawns (splits, then the wave schedule)
-   9. round/game end
+   5. firing, Miner output, factory build + launch
+   6. stable compaction
+   7. spawns (splits, then the wave schedule)
+   8. round/game end
+   (Kamikaze drones move in `updateProjectiles` using `idToIndex_`, an enemy
+   id → index table rebuilt serially each tick while any are flying; their
+   impacts resolve with the bullet hits, in projectile order.)
 - Benchmark arena (`setupBenchmark`): N total drones = up to 40 Gunner/Bomb
   drones plus enemies with huge HP that loop their path. The count stays
   constant, so the timing is steady.
@@ -93,8 +113,9 @@ and flags). `PROPOSAL.md` (old ASCII design) is superseded.
 7. Don't use `/fp:fast`, `-ffast-math`, or OpenMP `reduction` on gameplay floats.
 8. Player actions go through `Command`s only. The UI never mutates `Simulation`
    state directly.
-9. After changing the simulation, run `--selftest` (must PASS) and
-   `--replay selftest.replay`.
+9. After changing the simulation, run `--selftest --difficulty all` (must
+   PASS) and `--replay` on `selftest.replay`, `selftest_calm.replay`, and
+   `selftest_warfare.replay`.
 
 ## Toolchain / build
 - Installed: VS 2022 Build Tools 17.14, MSVC 19.44, CMake 3.31.6 (bundled,
@@ -116,6 +137,7 @@ and flags). `PROPOSAL.md` (old ASCII design) is superseded.
 
 ## Code layout
 - `Config.h`: **all balance values**, drone/enemy/upgrade tables.
+- `Difficulty.h`: Calm / Hard / Warfare presets (multipliers on Config.h).
 - `Simulation.*`: deterministic game state + tick (no OpenGL).
 - `Swarm.*`: enemy SoA.
 - `Map.*`: seeded paths and buildable check.
@@ -143,7 +165,8 @@ and flags). `PROPOSAL.md` (old ASCII design) is superseded.
   explosions = 1 draw call; UI icons = 1 draw call. Team tints and sprite
   scales are in `Config.h`.
 - `GLUtil.*`, `glad_impl.cpp`: GL helpers.
-- `main.cpp`: argument parsing.
+- `main.cpp`: argument parsing (`--difficulty`, `--preview difficulty|play`
+  + `--screenshot` for screenshots of each mode).
 
 ## Build plan
 1. Window + instanced drones. *(done, confirmed by user)*
@@ -151,7 +174,7 @@ and flags). `PROPOSAL.md` (old ASCII design) is superseded.
 3. Map, paths, shape renderer. *(built; awaiting play-test)*
 4. Enemies, waves, boss split, Core, build phase. *(built; awaiting play-test)*
 5. Placement, selling, Gunner, projectiles. *(built; awaiting play-test)*
-6. Bomb, Kamikaze, splash. *(built; awaiting play-test)*
+6. Bomb, Kamikaze Factory + beacon, splash. *(factory rework built; awaiting play-test)*
 7. Economy: Miner, drops, round bonus, score. *(built; awaiting play-test)*
 8. Upgrade paths. *(built; awaiting play-test)*
 9. GUI: menu, help, pause, game over, panels, HUD. *(built; awaiting play-test)*
@@ -162,15 +185,22 @@ and flags). `PROPOSAL.md` (old ASCII design) is superseded.
     (verified: self-test checksum unchanged, benchmark within noise).
     Battlefield scenery + walled home base with gate entrance written
     (paths now end inside the gate, so the self-test checksum changes once;
-    must re-run `--selftest` and regenerate `selftest.replay`). Use
+    must re-run `--selftest` and regenerate `selftest.replay`). Difficulty
+    modes added (Hard checksum unchanged; Calm/Warfare replays added). Use
     play-test feedback.
 
 ## Decisions made without the user (revisit if they object)
+- Difficulty extras beyond the user's table: armor, earlier/later enemy types,
+  boss split size, starting crystals, kill drops, round bonus. "Time between
+  waves" = the auto-start delay (the build phase itself is untimed).
 - Building is allowed during rounds (`kAllowBuildDuringRound`).
 - Cross-path rule: at most 2 upgraded paths per drone.
 - Each new game gets a random seed unless `--seed` is given. Restart keeps the seed.
 - Enemy drops are credited at the kill; the flying crystal is cosmetic.
-- An activated Kamikaze with no target in range stays armed until one arrives.
+- Kamikaze Factory: no instant kill (repeatable, so damage is high instead);
+  factories keep building during the build phase; a drone keeps chasing its
+  target even if it leaves the beacon circle; selling a factory leaves its
+  drones in flight. The self-test bot plants beacons halfway along a path.
 - Auto start (A / panel toggle, off by default) is UI-only: it queues a normal
   `CMD_START_ROUND` after `kAutoStartDelay` s of sim time in the build phase,
   so replays are unaffected. The setting carries over to Restart and new games.

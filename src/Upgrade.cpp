@@ -12,6 +12,7 @@ void applyMod(DroneStats& s, const cfg::Mod& m) {
         case cfg::STAT_BLAST_ADD:     s.blastRadius += m.value; break;
         case cfg::STAT_MINE_RATE_ADD: s.mineRate += m.value; break;
         case cfg::STAT_STORAGE_ADD:   s.storage += m.value; break;
+        case cfg::STAT_CAPACITY_ADD:  s.capacity += static_cast<int>(m.value); break;
         default: break;
     }
 }
@@ -28,6 +29,7 @@ DroneStats computeStats(cfg::DroneType type, const int tiers[cfg::kMaxUpgradePat
     s.mineRate = d.mineRate;
     s.storage = d.storage;
     s.pierce = d.pierce;
+    s.capacity = type == cfg::DRONE_KAMIKAZE ? cfg::kFactoryHangar : 0;
     const cfg::DroneUpgrades& u = cfg::kUpgrades[type];
     for (int p = 0; p < u.pathCount; ++p)
         for (int t = 0; t < tiers[p] && t < cfg::kTiersPerPath; ++t) {

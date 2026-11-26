@@ -25,8 +25,9 @@ inline uint64_t bits(float f) {
 
 // ============================================================ setup
 
-void Simulation::newGame(uint64_t s) {
+void Simulation::newGame(uint64_t s, Difficulty d) {
     seed = s;
+    difficulty = d;
     map.generate(seed);
     grid_.configure(kWorldW, kWorldH, kGridCellSize);
     enemies.clear();
@@ -35,9 +36,9 @@ void Simulation::newGame(uint64_t s) {
     pendingExplosions.clear();
     explosionFx.clear();
     drops.clear();
-    core = CommandBase(map.core, kCoreMaxHealth);
+    core = CommandBase(map.core, kCoreMaxHealth * diff().coreHealth);
     stats = ScoreManager();
-    crystals = kStartingCrystals;
+    crystals = static_cast<int>(std::lround(kStartingCrystals * diff().startingCrystals));
     phase = Phase::BUILD;
     tick = 0;
     benchmark = false;
@@ -47,6 +48,7 @@ void Simulation::newGame(uint64_t s) {
     schedule_.clear();
     spawnCursor_ = 0;
     nextEnemyId_ = nextDroneId_ = 1;
+    kamikazeLaunched = kamikazeHits = 0;
 }
 
 std::vector<Vector2> Simulation::candidateSpots() const {
@@ -184,6 +186,10 @@ uint64_t Simulation::checksum() const {
 
 // ============================================================ commands / rounds
 
+Vector2 Simulation::clampToWorld(Vector2 p) {
+    return Vector2(clamp(p.x, 0.0f, kWorldW), clamp(p.y, 0.0f, kWorldH));
+}
+
 void Simulation::applyCommand(const Command& c) {
     if (phase == Phase::GAME_OVER || benchmark) return;
     const bool canBuild = kAllowBuildDuringRound || phase == Phase::BUILD;
@@ -200,6 +206,7 @@ void Simulation::applyCommand(const Command& c) {
             d.pos = p;
             d.spent = cost;
             d.stats = upgrade::computeStats(d.type, d.tiers);
+            if (d.type == DRONE_KAMIKAZE) d.beacon = clampToWorld(Vector2(c.bx, c.by));
             crystals -= cost;
             drones.push_back(d);
             break;
@@ -207,7 +214,7 @@ void Simulation::applyCommand(const Command& c) {
         case CMD_SELL: {
             if (!canBuild) return;
             for (size_t k = 0; k < drones.size(); ++k) {
-                if (drones[k].id != c.a || drones[k].kState == KAMI_DIVING) continue;
+                if (drones[k].id != c.a) continue;
                 crystals += sellValue(drones[k]);
                 drones.erase(drones.begin() + static_cast<long>(k));
                 break;
@@ -228,9 +235,9 @@ void Simulation::applyCommand(const Command& c) {
             }
             break;
         }
-        case CMD_ACTIVATE:
+        case CMD_SET_BEACON:   // free, allowed any time (also mid-round)
             for (PlacedDrone& d : drones)
-                if (d.id == c.a && d.type == DRONE_KAMIKAZE && d.kState == KAMI_IDLE) d.kState = KAMI_ARMED;
+                if (d.id == c.a && d.type == DRONE_KAMIKAZE) d.beacon = clampToWorld(Vector2(c.x, c.y));
             break;
         case CMD_START_ROUND:
             startRound();
@@ -249,7 +256,7 @@ void Simulation::resetMiners() {
 void Simulation::startRound() {
     if (phase != Phase::BUILD) return;
     phase = Phase::ROUND;
-    schedule_ = WaveManager::generate(round(), seed, static_cast<int>(map.paths.size()));
+    schedule_ = WaveManager::generate(round(), seed, static_cast<int>(map.paths.size()), diff());
     spawnCursor_ = 0;
     roundStartTick_ = tick;
     roundSpawned_ = 0;
@@ -259,13 +266,13 @@ void Simulation::startRound() {
 
 void Simulation::endRound(bool cleared) {
     if (cleared) {
-        const int bonus = kRoundBonusBase + kRoundBonusPerRound * round();
+        const int bonus = static_cast<int>(std::lround((kRoundBonusBase + kRoundBonusPerRound * round()) * diff().roundBonus));
         crystals += bonus;
         stats.crystalsCollected += bonus;
         stats.addScore(kRoundClearScore * round());
     }
-    roundLog.push_back({round(), roundSpawned_, roundHp_, WaveManager::hpMultiplier(round()),
-                        WaveManager::speedMultiplier(round()), stats.score, crystals,
+    roundLog.push_back({round(), roundSpawned_, roundHp_, WaveManager::hpMultiplier(round(), diff()),
+                        WaveManager::speedMultiplier(round(), diff()), stats.score, crystals,
                         stats.enemiesDestroyed, core.health, cleared});
     if (cleared) {
         stats.nextWave();
@@ -278,12 +285,13 @@ void Simulation::endRound(bool cleared) {
 
 void Simulation::spawnEnemy(int type, int pathIndex, float dist) {
     const EnemyDef& def = kEnemies[type];
-    const float hp = benchmark ? kBenchEnemyHp : def.hp * WaveManager::hpMultiplier(round());
-    const float speed = def.speed * (benchmark ? 1.0f : WaveManager::speedMultiplier(round()));
+    const DifficultySettings& ds = diff();
+    const float hp = benchmark ? kBenchEnemyHp : def.hp * ds.enemyHp * WaveManager::hpMultiplier(round(), ds);
+    const float speed = benchmark ? def.speed : def.speed * ds.enemySpeed * WaveManager::speedMultiplier(round(), ds);
     const float maxLane = std::max(0.0f, kPathHalfWidth - def.radius * 0.5f);
     const float u = hashToFloat01(hashRandom(seed, static_cast<uint64_t>(nextEnemyId_), 0, 0x1A7EULL));
     const float lane = (u - 0.5f) * 2.0f * maxLane * 0.9f;
-    enemies.add(nextEnemyId_++, type, pathIndex, std::max(0.0f, dist), lane, hp, def.armor, speed,
+    enemies.add(nextEnemyId_++, type, pathIndex, std::max(0.0f, dist), lane, hp, def.armor * ds.enemyArmor, speed,
                 def.radius, map);
     ++roundSpawned_;
     roundHp_ += hp;
@@ -304,6 +312,14 @@ void Simulation::step() {
     if (phase != Phase::GAME_OVER) {
         enemies.prepareScratch();
         if (useGrid) grid_.build(enemies.pos.data(), enemies.size());   // O(n) counting sort
+        // Enemy id -> index (serial), so homing kamikaze drones can find their target.
+        bool kamikazeFlying = false;
+        for (const Projectile& q : projectiles)
+            if (q.kind == PROJ_KAMIKAZE) { kamikazeFlying = true; break; }
+        if (kamikazeFlying) {
+            idToIndex_.assign(static_cast<size_t>(nextEnemyId_), -1);
+            for (int i = 0; i < enemies.size(); ++i) idToIndex_[static_cast<size_t>(enemies.id[i])] = i;
+        }
 
         // Parallel phases: all read the tick-N snapshot, each writes only its own slot.
         moveEnemies();
@@ -393,9 +409,10 @@ void Simulation::targetDrones() {
     #pragma omp parallel for schedule(static)
     for (int k = 0; k < n; ++k) {
         const PlacedDrone& d = drones[k];
-        const bool shooter = d.type == DRONE_GUNNER || d.type == DRONE_BOMB;
-        const bool armed = d.type == DRONE_KAMIKAZE && d.kState == KAMI_ARMED;
-        if (shooter || armed) droneTarget_[k] = firstEnemyInRange(d.pos, d.stats.range);
+        if (d.type == DRONE_GUNNER || d.type == DRONE_BOMB)
+            droneTarget_[k] = firstEnemyInRange(d.pos, d.stats.range);
+        else if (d.type == DRONE_KAMIKAZE && d.ready > 0)   // factory: first enemy in the beacon zone
+            droneTarget_[k] = firstEnemyInRange(d.beacon, d.stats.range);
     }
 }
 
@@ -427,12 +444,44 @@ void Simulation::updateProjectiles() {
             projHit_[k] = best;
             q.pos = b;
             q.life -= dt;
-        } else {   // shell: fly to the target point
+        } else if (q.kind == PROJ_SHELL) {   // shell: fly to the target point
             const Vector2 to = q.target - q.pos;
             const float d = to.length();
             const float stepLen = q.speed * dt;
             if (d <= stepLen) { q.pos = q.target; projHit_[k] = -2; }
             else q.pos += to * (stepLen / d);
+        } else {   // kamikaze drone: home on its target; retarget inside the beacon zone; else circle the beacon
+            int j = -1;
+            if (q.targetId >= 0 && q.targetId < static_cast<int>(idToIndex_.size())) j = idToIndex_[q.targetId];
+            if (j >= 0 && enemies.hp[j] <= 0.0f) j = -1;
+            if (j < 0) {
+                j = firstEnemyInRange(q.target, q.range);
+                q.targetId = j >= 0 ? enemies.id[j] : -1;
+            }
+            const float stepLen = q.speed * dt;
+            if (j >= 0) {
+                const Vector2 to = enemies.pos[j] - q.pos;
+                const float d = to.length();
+                if (d <= stepLen + enemies.radius[j] + kKamikazeHitDist) {
+                    q.pos = enemies.pos[j];
+                    projHit_[k] = j;   // impact; resolved serially
+                } else {
+                    q.vel = to * (q.speed / d);
+                    q.pos += to * (stepLen / d);
+                }
+            } else {
+                const Vector2 to = q.target - q.pos;
+                const float d = to.length();
+                if (d > kKamikazeLoiterR + stepLen) {
+                    q.vel = to * (q.speed / d);
+                    q.pos += to * (stepLen / d);
+                } else {
+                    const float a = (d > 1e-3f ? std::atan2(-to.y, -to.x) : 0.0f) + stepLen / kKamikazeLoiterR;
+                    const Vector2 np = q.target + Vector2(std::cos(a), std::sin(a)) * kKamikazeLoiterR;
+                    q.vel = (np - q.pos) / dt;
+                    q.pos = np;
+                }
+            }
         }
         projNext_[k] = q;
     }
@@ -482,6 +531,16 @@ void Simulation::resolve() {
             newExplosions.push_back({q.target, q.blast, q.damage, -1});
             explosionFx.push_back({q.target, q.blast, 0.0f});
             q.life = 0.0f;
+        } else if (q.kind == PROJ_KAMIKAZE && j >= 0) {
+            // Impact: full damage to the target now, splash on everything around next tick.
+            if (enemies.hp[j] > 0.0f) {
+                enemies.hp[j] -= armorDamage(q.damage, enemies.armor[j]);
+                enemies.lastHit[j] = static_cast<int>(tick);
+            }
+            newExplosions.push_back({q.pos, q.blast, q.damage * kFactorySplashFrac, -1});
+            explosionFx.push_back({q.pos, q.blast, 0.0f});
+            q.life = 0.0f;
+            ++kamikazeHits;
         }
     }
 
@@ -493,58 +552,20 @@ void Simulation::resolve() {
         const EnemyDef& def = kEnemies[enemies.type[i]];
         if (enemies.hp[i] <= 0.0f) {
             keep_[i] = 0;
-            crystals += def.drop;
-            stats.crystalsCollected += def.drop;
+            const int drop = std::max(def.drop > 0 ? 1 : 0, static_cast<int>(std::lround(def.drop * diff().killDrops)));
+            crystals += drop;
+            stats.crystalsCollected += drop;
             stats.addScore(def.score);
             stats.enemiesDestroyed++;
-            drops.push_back(EnergyCrystal(enemies.id[i], enemies.pos[i], static_cast<float>(def.drop)));
+            drops.push_back(EnergyCrystal(enemies.id[i], enemies.pos[i], static_cast<float>(drop)));
             if (enemies.type[i] == ENEMY_BOSS) splits.push_back({enemies.path[i], enemies.dist[i]});
         } else if (enemies.reached[i]) {
             keep_[i] = 0;
-            core.takeDamage(def.coreDamage);
+            core.takeDamage(def.coreDamage * diff().enemyCoreDamage);
         }
     }
 
-    // 4) Kamikaze drones: arm -> dive -> explode
-    for (size_t k = 0; k < drones.size(); ++k) {
-        PlacedDrone& d = drones[k];
-        if (d.type != DRONE_KAMIKAZE || d.dead) continue;
-        if (d.kState == KAMI_ARMED) {
-            const int j = droneTarget_[k];
-            if (j >= 0 && keep_[j]) { d.kState = KAMI_DIVING; d.kTargetId = enemies.id[j]; }
-        }
-        if (d.kState != KAMI_DIVING) continue;
-        int j = -1;
-        for (int i = 0; i < n; ++i)
-            if (keep_[i] && enemies.id[i] == d.kTargetId) { j = i; break; }
-        if (j < 0) {   // target gone: retarget the first enemy in range of where we are now
-            float bestLeft = 0.0f;
-            const float r2 = d.stats.range * d.stats.range;
-            for (int i = 0; i < n; ++i) {
-                if (!keep_[i] || Vector2::distanceSquared(d.pos, enemies.pos[i]) > r2) continue;
-                const float left = map.paths[enemies.path[i]].length - enemies.dist[i];
-                if (j < 0 || left < bestLeft) { j = i; bestLeft = left; }
-            }
-            if (j >= 0) d.kTargetId = enemies.id[j];
-        }
-        bool explode = (j < 0);
-        Vector2 at = d.pos;
-        if (j >= 0) {
-            const Vector2 to = enemies.pos[j] - d.pos;
-            const float dist = to.length();
-            const float stepLen = d.stats.projectileSpeed * dt;
-            d.aim = std::atan2(to.y, to.x);
-            if (dist <= stepLen + enemies.radius[j] + kKamikazeHitDist) { explode = true; at = enemies.pos[j]; }
-            else d.pos += to * (stepLen / dist);
-        }
-        if (explode) {
-            newExplosions.push_back({at, d.stats.blastRadius, d.stats.damage, j >= 0 ? d.kTargetId : -1});
-            explosionFx.push_back({at, d.stats.blastRadius, 0.0f});
-            d.dead = true;
-        }
-    }
-
-    // 5) Gunner/Bomb fire, Miner production
+    // 4) Gunner/Bomb fire, Miner production, Kamikaze Factory build + launch
     for (size_t k = 0; k < drones.size(); ++k) {
         PlacedDrone& d = drones[k];
         d.cooldown = std::max(0.0f, d.cooldown - dt);
@@ -558,6 +579,34 @@ void Simulation::resolve() {
                     stats.crystalsCollected += gain;
                     d.depositedThisPhase = whole;
                 }
+            }
+            continue;
+        }
+        if (d.type == DRONE_KAMIKAZE) {
+            if (d.ready < d.stats.capacity) {
+                d.build += dt;
+                if (d.build >= d.stats.fireInterval) { d.build -= d.stats.fireInterval; ++d.ready; }
+            } else {
+                d.build = 0.0f;
+            }
+            const int j = droneTarget_[k];
+            if (d.ready > 0 && d.cooldown <= 0.0f && j >= 0 && keep_[j]) {
+                Projectile q;
+                q.kind = PROJ_KAMIKAZE;
+                q.origin = q.pos = d.pos;
+                q.target = d.beacon;
+                q.range = d.stats.range;
+                q.speed = d.stats.projectileSpeed;
+                q.damage = d.stats.damage;
+                q.blast = d.stats.blastRadius;
+                q.life = 1.0f;   // never runs out; removed on impact
+                q.targetId = enemies.id[j];
+                q.vel = (enemies.pos[j] - d.pos).normalized() * q.speed;
+                d.aim = std::atan2(q.vel.y, q.vel.x);
+                projNext_.push_back(q);
+                --d.ready;
+                ++kamikazeLaunched;
+                d.cooldown = kFactoryLaunchGap;
             }
             continue;
         }
@@ -592,21 +641,20 @@ void Simulation::resolve() {
         projNext_.push_back(q);
     }
 
-    // 6) stable compaction
+    // 5) stable compaction
     enemies.compact(keep_);
     projectiles.clear();
     for (const Projectile& q : projNext_) {
         const bool inside = q.pos.x > -50 && q.pos.y > -50 && q.pos.x < kWorldW + 50 && q.pos.y < kWorldH + 50;
         if (q.life > 0.0f && inside) projectiles.push_back(q);
     }
-    drones.erase(std::remove_if(drones.begin(), drones.end(), [](const PlacedDrone& d) { return d.dead; }),
-                 drones.end());
 
-    // 7) spawns: boss splits, then the wave schedule
+    // 6) spawns: boss splits, then the wave schedule
     for (const Split& s : splits) {
-        const int total = kBossSplitSwarm + kBossSplitFast;
+        const int nFast = static_cast<int>(std::lround(kBossSplitFast * diff().bossSplit));
+        const int total = nFast + static_cast<int>(std::lround(kBossSplitSwarm * diff().bossSplit));
         for (int c = 0; c < total; ++c)
-            spawnEnemy(c < kBossSplitFast ? ENEMY_FAST : ENEMY_SWARM, s.path, s.dist - 3.0f * c);
+            spawnEnemy(c < nFast ? ENEMY_FAST : ENEMY_SWARM, s.path, s.dist - 3.0f * c);
     }
     if (phase == Phase::ROUND && !benchmark) {
         while (spawnCursor_ < schedule_.size() &&
@@ -617,7 +665,7 @@ void Simulation::resolve() {
     }
     pendingExplosions.swap(newExplosions);
 
-    // 8) round / game end
+    // 7) round / game end
     if (core.isDestroyed()) {
         endRound(false);
     } else if (phase == Phase::ROUND && !benchmark && spawnCursor_ >= schedule_.size() &&

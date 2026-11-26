@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -49,9 +50,10 @@ const Color kBad(1.00f, 0.35f, 0.30f);
 const Color kPanelBg(0.06f, 0.07f, 0.10f, 0.97f);
 const Color kPanelEdge(0.22f, 0.30f, 0.42f);
 
-enum class Screen { MENU, HELP, PLAYING, PAUSED, GAME_OVER, BENCHMARK };
+enum class Screen { MENU, DIFFICULTY, HELP, PLAYING, PAUSED, GAME_OVER, BENCHMARK };
 
 Color droneColor(int t) { return Color(kDrones[t].r, kDrones[t].g, kDrones[t].b); }
+Color difficultyColor(const DifficultySettings& d) { return Color(d.r, d.g, d.b); }
 
 // Rotor animation frame and LED blink state for a drone at time t.
 int rotorFrame(float t, int seed) { return static_cast<int>(t * 24.0f + seed) % sprites::kRotorFrames; }
@@ -59,29 +61,52 @@ bool ledBlink(float t, int seed, float period) {
     return std::fmod(t + seed * 0.37f, period) < period * 0.5f;
 }
 
-// Placed (friendly) drone sprite. `angle` = facing direction.
-void drawDroneSprite(SpriteBatch& sb, int type, Vector2 c, float half, float angle, float t, int kState,
+// Placed (friendly) drone sprite. `angle` = facing direction. The Kamikaze Factory is a
+// building: drawn upright, with a smoke animation and a light while `ready` > 0.
+void drawDroneSprite(SpriteBatch& sb, int type, Vector2 c, float half, float angle, float t, int ready,
                      float alpha = 1.0f, int seed = 0) {
-    float period = 0.9f;
-    if (type == DRONE_KAMIKAZE) period = kState == KAMI_IDLE ? 1.2f : 0.16f;   // armed: fast blink
-    const int frame = sprites::frameIndex(rotorFrame(t, seed), ledBlink(t, seed, period));
+    if (type == DRONE_KAMIKAZE) {
+        const int smoke = static_cast<int>(t * 5.0f + seed) % sprites::kRotorFrames;
+        const bool lit = ready > 0 && ledBlink(t, seed, 0.6f);
+        sb.add(c.x, c.y, 0.0f, half, sprites::SPR_FACTORY, sprites::frameIndex(smoke, lit), kFriendlyTint[0],
+               kFriendlyTint[1], kFriendlyTint[2], alpha);
+        return;
+    }
+    const int frame = sprites::frameIndex(rotorFrame(t, seed), ledBlink(t, seed, 0.9f));
     sb.add(c.x, c.y, angle, half, type, frame, kFriendlyTint[0], kFriendlyTint[1], kFriendlyTint[2], alpha);
+}
+
+// A launched kamikaze drone (fast red-blinking warhead light).
+void drawKamikazeDrone(SpriteBatch& sb, Vector2 c, float half, float angle, float t, int seed, float alpha = 1.0f) {
+    const int frame = sprites::frameIndex(rotorFrame(t, seed), ledBlink(t, seed, 0.16f));
+    sb.add(c.x, c.y, angle, half, sprites::SPR_KAMIKAZE, frame, kFriendlyTint[0], kFriendlyTint[1], kFriendlyTint[2],
+           alpha);
+}
+
+void dashedLine(ShapeBatch& b, Vector2 a, Vector2 c, float thickness, const Color& col) {
+    const Vector2 d = c - a;
+    const float len = d.length();
+    if (len < 1.0f) return;
+    const Vector2 u = d / len;
+    for (float s = 0.0f; s < len; s += 16.0f) b.line(a + u * s, a + u * std::min(len, s + 9.0f), thickness, col);
 }
 
 // Facing angle for a placed drone: shooters face their aim; Miner slowly turns.
 float droneFacing(const PlacedDrone& d, float t) {
     if (d.type == DRONE_MINER) return -kPi / 2 + 0.35f * std::sin(t * 0.7f + d.id);
-    if (d.type == DRONE_KAMIKAZE && d.kState != KAMI_DIVING) return -kPi / 2;
     return d.aim;
 }
 
-std::string modText(const Mod& m) {
+std::string modText(const Mod& m, int type) {
     char buf[64];
     buf[0] = '\0';
+    const bool factory = type == DRONE_KAMIKAZE;
     switch (m.stat) {
         case STAT_DAMAGE_MUL:    std::snprintf(buf, sizeof(buf), "x%.2f damage", m.value); break;
-        case STAT_INTERVAL_MUL:  std::snprintf(buf, sizeof(buf), "+%.0f%% fire rate", (1.0f / m.value - 1.0f) * 100.0f); break;
-        case STAT_RANGE_ADD:     std::snprintf(buf, sizeof(buf), "+%.0f range", m.value); break;
+        case STAT_INTERVAL_MUL:  std::snprintf(buf, sizeof(buf), factory ? "+%.0f%% build speed" : "+%.0f%% fire rate",
+                                               (1.0f / m.value - 1.0f) * 100.0f); break;
+        case STAT_RANGE_ADD:     std::snprintf(buf, sizeof(buf), factory ? "+%.0f beacon radius" : "+%.0f range", m.value); break;
+        case STAT_CAPACITY_ADD:  std::snprintf(buf, sizeof(buf), "+%.0f hangar slots", m.value); break;
         case STAT_PIERCE_ADD:    std::snprintf(buf, sizeof(buf), "+%.0f pierce", m.value); break;
         case STAT_BLAST_ADD:     std::snprintf(buf, sizeof(buf), "+%.0f blast radius", m.value); break;
         case STAT_MINE_RATE_ADD: std::snprintf(buf, sizeof(buf), "+%.2f crystals/s", m.value); break;
@@ -91,9 +116,9 @@ std::string modText(const Mod& m) {
     return buf;
 }
 
-std::string tierText(const TierDef& t) {
-    std::string s = modText(t.a);
-    const std::string b = modText(t.b);
+std::string tierText(const TierDef& t, int type) {
+    std::string s = modText(t.a, type);
+    const std::string b = modText(t.b, type);
     if (!b.empty()) s += ", " + b;
     return s;
 }
@@ -150,11 +175,17 @@ private:
     void drawRightPanel();
     void drawPerfBox(float x, float y, float w);
     void drawMenu(float time);
+    void drawMenuBackground(float time);
+    void drawDifficultySelect(float time);   // shown after START GAME, before the match
+    void drawModeBadge();                    // "MODE: WARFARE" in the top-left corner of the map
+    void runPreview();                       // --preview play: bot plays ahead headlessly
     void drawHelp();
     void drawPauseMenu();
     void drawGameOver();
     void drawBenchmark();
     void handleMapClick();
+    void cancelPlacement() { placing_ = -1; beaconStage_ = false; movingBeacon_ = -1; }
+    void drawBeacon(const Vector2& p, float radius, float t, float strength);
     void updateAutoStart();
     void toggleAutoStart();
     float autoStartRemaining() const;   // seconds until auto start, or -1 if not counting
@@ -182,11 +213,16 @@ private:
     bool gameActive_ = false;
     uint64_t currentSeed_ = 0;
     int gamesStarted_ = 0;
+    Difficulty difficulty_ = Difficulty::Hard;   // chosen on the select screen; Restart keeps it
+    int diffCursor_ = 1;                         // keyboard highlight on the select screen
 
     Screen screen_ = Screen::MENU;
     Screen helpReturn_ = Screen::MENU;
     int placing_ = -1;
     int selected_ = -1;
+    bool beaconStage_ = false;      // placing a Kamikaze Factory: spot chosen, now picking its beacon
+    Vector2 factorySpot_;
+    int movingBeacon_ = -1;         // factory id whose beacon the next map click moves
     bool fastForward_ = false;
     bool autoStart_ = false;            // UI option: queue CMD_START_ROUND after kAutoStartDelay of build phase
     uint64_t autoStartFrom_ = UINT64_MAX;   // sim tick the current countdown began (UINT64_MAX = not counting)
@@ -291,10 +327,11 @@ void App::startGame(bool sameSeed) {
     }
     ++gamesStarted_;
     const bool grid = gameActive_ ? sim_.useGrid : !opt_.noGrid;
-    sim_.newGame(currentSeed_);
+    sim_.newGame(currentSeed_, difficulty_);
     sim_.useGrid = grid;
     gameActive_ = true;
-    placing_ = selected_ = -1;
+    cancelPlacement();
+    selected_ = -1;
     fastForward_ = false;
     autoStartFrom_ = UINT64_MAX;   // autoStart_ itself is a preference and survives restarts
     acc_ = 0.0;
@@ -333,6 +370,13 @@ int App::run(const GameOptions& opt) {
             for (int g = 0; g < 2; ++g)
                 for (int t : {1, 2, 4, 8}) bench_.jobs.push_back({n, g == 0, t});
         benchStartJob();
+    } else if (opt.preview) {
+        difficulty_ = opt.difficulty;
+        diffCursor_ = static_cast<int>(opt.difficulty);
+        if (std::strcmp(opt.preview, "difficulty") == 0) screen_ = Screen::DIFFICULTY;
+        else if (std::strcmp(opt.preview, "play") == 0) runPreview();
+    } else {
+        diffCursor_ = static_cast<int>(opt.difficulty);
     }
 
     double prev = glfwGetTime();
@@ -392,6 +436,7 @@ int App::run(const GameOptions& opt) {
             drawLeftPanel();
             if (selected_ >= 0) drawRightPanel();
             drawWorld(interactive_);
+            drawModeBadge();
             if (interactive_) handleMapClick();
             interactive_ = true;
             flush();   // overlays below go on top of the game + panel icons
@@ -400,6 +445,8 @@ int App::run(const GameOptions& opt) {
             if (screen_ == Screen::HELP) drawHelp();
         } else if (screen_ == Screen::MENU) {
             drawMenu(static_cast<float>(time_));
+        } else if (screen_ == Screen::DIFFICULTY) {
+            drawDifficultySelect(static_cast<float>(time_));
         } else if (screen_ == Screen::HELP) {
             drawHelp();
         } else if (screen_ == Screen::BENCHMARK) {
@@ -467,7 +514,7 @@ void App::updateSimulation(double frameTime) {
 float App::autoStartRemaining() const {
     if (!autoStart_ || sim_.phase != Phase::BUILD || autoStartFrom_ == UINT64_MAX) return -1.0f;
     const float elapsed = static_cast<float>(sim_.tick - autoStartFrom_) * kSimDt;
-    return std::max(0.0f, kAutoStartDelay - elapsed);
+    return std::max(0.0f, kAutoStartDelay * sim_.diff().autoStartDelay - elapsed);
 }
 
 void App::updateAutoStart() {
@@ -495,7 +542,20 @@ void App::handleKey(int key) {
     }
     switch (screen_) {
         case Screen::MENU:
-            if (key == GLFW_KEY_ENTER) startGame(false);
+            if (key == GLFW_KEY_ENTER) screen_ = Screen::DIFFICULTY;
+            break;
+        case Screen::DIFFICULTY:
+            if (key == GLFW_KEY_ESCAPE || key == GLFW_KEY_BACKSPACE) screen_ = Screen::MENU;
+            else if (key == GLFW_KEY_UP || key == GLFW_KEY_W) diffCursor_ = (diffCursor_ + kDifficultyCount - 1) % kDifficultyCount;
+            else if (key == GLFW_KEY_DOWN || key == GLFW_KEY_S) diffCursor_ = (diffCursor_ + 1) % kDifficultyCount;
+            else if (key >= GLFW_KEY_1 && key < GLFW_KEY_1 + kDifficultyCount) {
+                difficulty_ = static_cast<Difficulty>(key - GLFW_KEY_1);
+                diffCursor_ = key - GLFW_KEY_1;
+                startGame(false);
+            } else if (key == GLFW_KEY_ENTER || key == GLFW_KEY_SPACE) {
+                difficulty_ = static_cast<Difficulty>(diffCursor_);
+                startGame(false);
+            }
             break;
         case Screen::HELP:
             if (key == GLFW_KEY_ESCAPE || key == GLFW_KEY_BACKSPACE) screen_ = helpReturn_;
@@ -511,11 +571,11 @@ void App::handleKey(int key) {
             break;
         case Screen::PLAYING: {
             if (key == GLFW_KEY_ESCAPE) {
-                if (placing_ >= 0) placing_ = -1;
+                if (placing_ >= 0 || movingBeacon_ >= 0) cancelPlacement();
                 else { screen_ = Screen::PAUSED; acc_ = 0.0; }
             } else if (key >= GLFW_KEY_1 && key <= GLFW_KEY_4) {
                 const int t = key - GLFW_KEY_1;
-                if (sim_.crystals >= kDrones[t].cost) { placing_ = t; selected_ = -1; }
+                if (sim_.crystals >= kDrones[t].cost) { cancelPlacement(); placing_ = t; selected_ = -1; }
             } else if (key == GLFW_KEY_SPACE) {
                 Command c; c.type = CMD_START_ROUND; sim_.queue(c);
             } else if (key == GLFW_KEY_F) {
@@ -530,7 +590,7 @@ void App::handleKey(int key) {
                 if (!d) break;
                 Command c;
                 c.a = d->id;
-                if (key == GLFW_KEY_K && d->type == DRONE_KAMIKAZE) { c.type = CMD_ACTIVATE; sim_.queue(c); }
+                if (key == GLFW_KEY_B && d->type == DRONE_KAMIKAZE) { cancelPlacement(); movingBeacon_ = d->id; }
                 else if (key == GLFW_KEY_DELETE || key == GLFW_KEY_BACKSPACE) { c.type = CMD_SELL; sim_.queue(c); }
                 else if (key == GLFW_KEY_Z || key == GLFW_KEY_X || key == GLFW_KEY_C) {
                     c.type = CMD_UPGRADE;
@@ -609,24 +669,37 @@ void App::drawWorld(bool interactiveMap) {
         over_.rectTL(e.pos[i].x - w / 2, e.pos[i].y - e.radius[i] - 9, w * f, 4, kBad);
     }
 
+    // Kamikaze Factory beacons (selected one brighter, linked to its factory).
+    for (const PlacedDrone& d : sim_.drones) {
+        if (d.type != DRONE_KAMIKAZE) continue;
+        const bool sel = d.id == selected_;
+        if (sel) dashedLine(under_, d.pos, d.beacon, 2.0f, kAccent.withAlpha(0.55f));
+        drawBeacon(d.beacon, d.stats.range, t + d.id * 0.37f, sel ? 2.0f : 1.0f);
+    }
+
     // Placed drones.
-    const int hoverId = interactiveMap && placing_ < 0 ? sim_.droneAt(screenToWorld(mx_, my_)) : -1;
+    const int hoverId = interactiveMap && placing_ < 0 && movingBeacon_ < 0 ? sim_.droneAt(screenToWorld(mx_, my_)) : -1;
     for (const PlacedDrone& d : sim_.drones) {
         // Pad + selection/range rings go UNDER the sprites.
         under_.circle(d.pos.x, d.pos.y, kDroneRadius * 0.95f, Color(0.10f, 0.20f, 0.32f, 0.35f));
         if (d.id == selected_ || d.id == hoverId)
             under_.ring(d.pos.x, d.pos.y, kDroneRadius + 5, 2.0f, d.id == selected_ ? kAccent : kDim);
-        if (d.id == selected_ && d.stats.range > 0) {
+        if (d.id == selected_ && d.stats.range > 0 && d.type != DRONE_KAMIKAZE) {
             under_.circle(d.pos.x, d.pos.y, d.stats.range, kAccent.withAlpha(0.06f));
             under_.ring(d.pos.x, d.pos.y, d.stats.range, 2.0f, kAccent.withAlpha(0.5f));
         }
-        if (d.type == DRONE_KAMIKAZE && d.kState == KAMI_ARMED) {
-            const float pulse = 0.5f + 0.5f * std::sin(t * 10.0f);
-            under_.ring(d.pos.x, d.pos.y, kDroneRadius * 1.3f, 2.0f, kBad.withAlpha(0.3f + 0.4f * pulse));
+        drawDroneSprite(sprites_, d.type, d.pos, kDroneRadius * kFriendlySpriteScale, droneFacing(d, t), t, d.ready,
+                        1.0f, d.id);
+        if (d.type == DRONE_KAMIKAZE) {
+            // Ready drones parked on the launch rail, then the build progress bar.
+            for (int r = 0; r < d.ready; ++r)
+                drawKamikazeDrone(sprites_, d.pos + Vector2(-11.0f + 7.5f * (r % 4), -5.0f - 7.0f * (r / 4)), 6.5f, 0.0f,
+                                  t, d.id * 7 + r);
+            const float f = d.ready >= d.stats.capacity ? 1.0f : clamp(d.build / d.stats.fireInterval, 0.0f, 1.0f);
+            over_.rectTL(d.pos.x - 18, d.pos.y + kDroneRadius + 5, 36, 4, Color(0, 0, 0, 0.6f));
+            over_.rectTL(d.pos.x - 18, d.pos.y + kDroneRadius + 5, 36 * f, 4,
+                         d.ready >= d.stats.capacity ? kDim : droneColor(DRONE_KAMIKAZE));
         }
-        const float bob = d.type == DRONE_KAMIKAZE && d.kState != KAMI_DIVING ? std::sin(t * 3 + d.id) * 2.0f : 0.0f;
-        drawDroneSprite(sprites_, d.type, d.pos + Vector2(0, bob), kDroneRadius * kFriendlySpriteScale,
-                        droneFacing(d, t), t, d.kState, 1.0f, d.id);
         if (d.type == DRONE_MINER && d.stats.storage > 0) {
             const float f = clamp(d.minedThisPhase / d.stats.storage, 0.0f, 1.0f);
             over_.rectTL(d.pos.x - 16, d.pos.y + kDroneRadius + 4, 32, 4, Color(0, 0, 0, 0.6f));
@@ -635,8 +708,15 @@ void App::drawWorld(bool interactiveMap) {
     }
 
     // Projectiles.
+    int projIndex = 0;
     for (const Projectile& q : sim_.projectiles) {
-        if (q.kind == PROJ_BULLET) {
+        ++projIndex;
+        if (q.kind == PROJ_KAMIKAZE) {
+            // Flying over everything: shadow on the ground, drone sprite facing its heading.
+            under_.circle(q.pos.x + 6, q.pos.y + 9, 6.0f, Color(0, 0, 0, 0.3f));
+            drawKamikazeDrone(sprites_, q.pos, kDroneRadius * kFriendlySpriteScale * 0.75f, std::atan2(q.vel.y, q.vel.x),
+                              t, projIndex);
+        } else if (q.kind == PROJ_BULLET) {
             const Vector2 tail = q.pos - q.vel.normalized() * 12.0f;
             over_.line(tail, q.pos, 2.5f, Color(1.0f, 0.95f, 0.6f, 0.9f));
         } else {
@@ -660,28 +740,79 @@ void App::drawWorld(bool interactiveMap) {
     for (const EnergyCrystal& cr : sim_.drops)
         over_.rect(cr.position.x, cr.position.y, 7, 7, kCrystal, kPi * 0.25f);
 
+    // Beacon placement / move: factory -> cursor line + beacon ghost.
+    if (interactiveMap && mx_ >= kPanelW && (beaconStage_ || movingBeacon_ >= 0)) {
+        const Vector2 w = screenToWorld(mx_, my_);
+        Vector2 from = factorySpot_;
+        float radius = upgrade::computeStats(DRONE_KAMIKAZE, PlacedDrone().tiers).range;
+        if (movingBeacon_ >= 0) {
+            if (const PlacedDrone* d = sim_.findDrone(movingBeacon_)) { from = d->pos; radius = d->stats.range; }
+        } else {
+            drawDroneSprite(sprites_, DRONE_KAMIKAZE, from, kDroneRadius * kFriendlySpriteScale, 0.0f, t, 0, 0.6f);
+        }
+        dashedLine(over_, from, w, 2.0f, kAccent.withAlpha(0.8f));
+        drawBeacon(w, radius, t, 2.0f);
+    }
     // Placement ghost.
-    if (interactiveMap && placing_ >= 0 && mx_ >= kPanelW) {
+    else if (interactiveMap && placing_ >= 0 && mx_ >= kPanelW) {
         const Vector2 w = screenToWorld(mx_, my_);
         const bool ok = sim_.canPlace(placing_, w) && sim_.crystals >= kDrones[placing_].cost;
         const DroneStats s = upgrade::computeStats(static_cast<DroneType>(placing_), PlacedDrone().tiers);
         const Color rc = ok ? kAccent : kBad;
-        if (s.range > 0) {
+        if (s.range > 0 && placing_ != DRONE_KAMIKAZE) {
             over_.circle(w.x, w.y, s.range, rc.withAlpha(0.08f));
             over_.ring(w.x, w.y, s.range, 2.0f, rc.withAlpha(0.6f));
         }
-        drawDroneSprite(sprites_, placing_, w, kDroneRadius * kFriendlySpriteScale, -kPi / 2, t, KAMI_IDLE, 0.6f);
+        drawDroneSprite(sprites_, placing_, w, kDroneRadius * kFriendlySpriteScale, -kPi / 2, t, 0, 0.6f);
         if (!ok) over_.ring(w.x, w.y, kDroneRadius + 3, 3.0f, kBad);
     }
 }
 
+void App::drawBeacon(const Vector2& p, float radius, float t, float strength) {
+    const Color c(kFriendlyTint[0], kFriendlyTint[1], kFriendlyTint[2]);
+    // Strike zone on the ground.
+    under_.circle(p.x, p.y, radius, c.withAlpha(0.04f * strength));
+    under_.ring(p.x, p.y, radius, 1.0f + strength, c.withAlpha(0.12f + 0.16f * strength));
+    // The light stick: shadow, pole, pulsing light on top.
+    under_.circle(p.x + 3, p.y + 2, 4.0f, Color(0, 0, 0, 0.35f));
+    over_.circle(p.x, p.y, 3.5f, Color(0.16f, 0.17f, 0.2f));
+    over_.line(p, Vector2(p.x, p.y - 17), 3.4f, Color(0.14f, 0.15f, 0.18f));
+    over_.line(p, Vector2(p.x, p.y - 17), 1.4f, Color(0.55f, 0.6f, 0.66f));
+    const float pulse = 0.5f + 0.5f * std::sin(t * 6.0f);
+    over_.circle(p.x, p.y - 18, 5.0f + 5.0f * pulse, c.withAlpha(0.35f * (1.0f - pulse) + 0.1f));
+    over_.circle(p.x, p.y - 18, 3.2f, Color(0.85f, 0.95f, 1.0f));
+}
+
 void App::handleMapClick() {
     const bool inMap = mx_ >= kPanelW;
-    if (rclick_) { placing_ = -1; selected_ = -1; }
+    if (rclick_) { cancelPlacement(); selected_ = -1; }
     if (!click_ || clickUsed_ || !inMap) return;
     const Vector2 w = screenToWorld(mx_, my_);
+    const bool onWorld = w.x >= 0 && w.y >= 0 && w.x <= kWorldW && w.y <= kWorldH;
+    if (movingBeacon_ >= 0) {   // beacon move: free, any time
+        if (!onWorld) return;
+        Command c; c.type = CMD_SET_BEACON; c.a = movingBeacon_; c.x = w.x; c.y = w.y;
+        sim_.queue(c);
+        movingBeacon_ = -1;
+        return;
+    }
+    if (placing_ >= 0 && beaconStage_) {   // second click of a factory placement: its beacon
+        if (!onWorld) return;
+        if (sim_.crystals < kDrones[placing_].cost) {
+            toast_ = "Not enough crystals"; toastTime_ = time_;
+            cancelPlacement();
+            return;
+        }
+        Command c; c.type = CMD_PLACE; c.a = placing_; c.x = factorySpot_.x; c.y = factorySpot_.y; c.bx = w.x; c.by = w.y;
+        sim_.queue(c);
+        cancelPlacement();
+        return;
+    }
     if (placing_ >= 0) {
-        if (sim_.crystals >= kDrones[placing_].cost && sim_.canPlace(placing_, w)) {
+        if (sim_.crystals >= kDrones[placing_].cost && sim_.canPlace(placing_, w) && placing_ == DRONE_KAMIKAZE) {
+            factorySpot_ = w;
+            beaconStage_ = true;
+        } else if (sim_.crystals >= kDrones[placing_].cost && sim_.canPlace(placing_, w)) {
             Command c; c.type = CMD_PLACE; c.a = placing_; c.x = w.x; c.y = w.y;
             sim_.queue(c);
             if (!shift_ || sim_.crystals < 2 * kDrones[placing_].cost) placing_ = -1;
@@ -799,23 +930,27 @@ void App::drawLeftPanel() {
         const float a = afford ? 1.0f : 0.35f;
         // Same pixel-art sprite as on the map (2x scale, facing up).
         drawDroneSprite(uiSprites_, t, Vector2(r.x + 27, r.y + 30), 24.0f, -kPi / 2, static_cast<float>(time_),
-                        KAMI_IDLE, afford ? 1.0f : 0.35f, t);
-        std::snprintf(buf, sizeof(buf), "%d. %s", t + 1, kDrones[t].name);
-        ui_.text(r.x + 54, r.y + 10, buf, 1.9f, kText.withAlpha(a));
+                        0, afford ? 1.0f : 0.35f, t);
         std::snprintf(buf, sizeof(buf), "%d", kDrones[t].cost);
         const float pw = ShapeBatch::textWidth(buf, 1.9f);
         ui_.text(r.x + r.w - pw - 8, r.y + 10, buf, 1.9f, afford ? kCrystal : kBad);
+        std::snprintf(buf, sizeof(buf), "%d. %s", t + 1, kDrones[t].name);
+        ui_.textFit(r.x + 54, r.y + 10, buf, 1.9f, r.w - 54 - pw - 16, kText.withAlpha(a));
         ui_.textFit(r.x + 54, r.y + 36, kDrones[t].description, 1.3f, r.w - 62, kDim.withAlpha(afford ? 1.0f : 0.6f));
         if (hover && click_) {
             clickUsed_ = true;
-            if (afford) { placing_ = (placing_ == t) ? -1 : t; selected_ = -1; }
+            if (afford) { const int was = placing_; cancelPlacement(); placing_ = (was == t) ? -1 : t; selected_ = -1; }
             else { toast_ = "Not enough crystals"; toastTime_ = time_; }
         }
         y += 66;
     }
 
     // Context hint / toast.
-    const char* hint = placing_ >= 0 ? "Click the map to place.\nShift+click: place more. Right-click/Esc: cancel."
+    const char* hint = beaconStage_ || movingBeacon_ >= 0
+                           ? "Click anywhere on the map to plant\nthe beacon. Right-click/Esc: cancel."
+                       : placing_ == DRONE_KAMIKAZE
+                           ? "Click to place the factory, then\nclick again to plant its beacon."
+                       : placing_ >= 0 ? "Click the map to place.\nShift+click: place more. Right-click/Esc: cancel."
                                      : "Click a placed drone to upgrade or sell it.\nEsc: pause menu.  H: how to play";
     ui_.text(x, y + 2, hint, 1.25f, kDim);
     if (!toast_.empty() && time_ - toastTime_ < 1.6) ui_.text(x, y + 34, toast_.c_str(), 1.6f, kBad);
@@ -833,15 +968,15 @@ void App::drawRightPanel() {
     char buf[160];
     const float W = kRightPanelW, x0 = fbW_ - W - 10, x = x0 + 12, iw = W - 24;
     const DroneUpgrades& up = kUpgrades[d->type];
-    const float h = 168 + up.pathCount * 84.0f + 52 + (d->type == DRONE_KAMIKAZE ? 50 : 0);
+    const float h = 168 + up.pathCount * 84.0f + 52 + (d->type == DRONE_KAMIKAZE ? 70 : 0);
     const Rect panel{x0, 10, W, h};
     ui_.rectTL(panel.x, panel.y, panel.w, panel.h, kPanelBg);
     ui_.rectOutline(panel.x, panel.y, panel.w, panel.h, 1.5f, droneColor(d->type));
     float y = 22;
 
     drawDroneSprite(uiSprites_, d->type, Vector2(x + 18, y + 16), 22.0f, -kPi / 2, static_cast<float>(time_),
-                    d->kState, 1.0f, d->id);
-    ui_.text(x + 46, y + 4, kDrones[d->type].name, 2.4f, kText);
+                    d->ready, 1.0f, d->id);
+    ui_.textFit(x + 46, y + 4, kDrones[d->type].name, 2.4f, iw - 46 - 26, kText);
     if (button({x0 + W - 34, 16, 24, 24}, "X", true, 1.6f)) { selected_ = -1; return; }
     y += 44;
 
@@ -866,10 +1001,16 @@ void App::drawRightPanel() {
             std::snprintf(buf, sizeof(buf), "Range: %.0f", s.range); lines.push_back(buf);
             break;
         case DRONE_KAMIKAZE:
-            std::snprintf(buf, sizeof(buf), "Damage: %.0f   Blast: %.0f", s.damage, s.blastRadius); lines.push_back(buf);
-            std::snprintf(buf, sizeof(buf), "Range: %.0f", s.range); lines.push_back(buf);
-            lines.push_back(d->kState == KAMI_IDLE ? "Status: idle (press K)" :
-                            d->kState == KAMI_ARMED ? "Status: ARMED, waiting for a target" : "Status: DIVING");
+            std::snprintf(buf, sizeof(buf), "Hit: %.0f   Splash: %.0f (radius %.0f)", s.damage,
+                          s.damage * kFactorySplashFrac, s.blastRadius); lines.push_back(buf);
+            std::snprintf(buf, sizeof(buf), "Build: %.1f s / drone   Speed: %.0f", s.fireInterval, s.projectileSpeed);
+            lines.push_back(buf);
+            std::snprintf(buf, sizeof(buf), "Hangar: %d / %d ready   Beacon: %.0f", d->ready, s.capacity, s.range);
+            lines.push_back(buf);
+            if (d->ready >= s.capacity) std::snprintf(buf, sizeof(buf), "Status: hangar full, waiting for targets");
+            else std::snprintf(buf, sizeof(buf), "Status: building next drone (%.0f%%)",
+                               100.0f * clamp(d->build / s.fireInterval, 0.0f, 1.0f));
+            lines.push_back(buf);
             break;
         default: break;
     }
@@ -892,7 +1033,7 @@ void App::drawRightPanel() {
         const char* lock = upgrade::lockReason(d->type, d->tiers, p);
         if (cost >= 0) {
             const TierDef& tier = path.tiers[d->tiers[p]];
-            std::snprintf(buf, sizeof(buf), "%s: %s", tier.name, tierText(tier).c_str());
+            std::snprintf(buf, sizeof(buf), "%s: %s", tier.name, tierText(tier, d->type).c_str());
             ui_.textFit(x + 8, y + 28, buf, 1.3f, iw - 16, kDim);
             std::snprintf(buf, sizeof(buf), "UPGRADE  %d", cost);
             if (button({x + 8, y + 46, iw - 16, 26}, buf, canBuild && sim_.crystals >= cost, 1.6f)) {
@@ -906,14 +1047,15 @@ void App::drawRightPanel() {
     }
 
     if (d->type == DRONE_KAMIKAZE) {
-        const bool idle = d->kState == KAMI_IDLE;
-        if (button({x, y, iw, 40}, idle ? "ACTIVATE  (K)" : "ARMED", idle, 2.0f)) {
-            Command c; c.type = CMD_ACTIVATE; c.a = d->id; sim_.queue(c);
+        const bool moving = movingBeacon_ == d->id;
+        if (button({x, y, iw, 40}, moving ? "CLICK THE MAP  (Esc: cancel)" : "MOVE BEACON  (B)", true, 2.0f)) {
+            if (moving) movingBeacon_ = -1;
+            else { cancelPlacement(); movingBeacon_ = d->id; }
         }
         y += 50;
     }
     std::snprintf(buf, sizeof(buf), "SELL  +%d   (Del)", sim_.sellValue(*d));
-    if (button({x, y, iw, 38}, buf, canBuild && d->kState != KAMI_DIVING, 1.8f)) {
+    if (button({x, y, iw, 38}, buf, canBuild, 1.8f)) {
         Command c; c.type = CMD_SELL; c.a = d->id; sim_.queue(c);
     }
     blockClicks(panel);
@@ -922,6 +1064,28 @@ void App::drawRightPanel() {
 // ============================================================ screens
 
 void App::drawMenu(float t) {
+    drawMenuBackground(t);
+    const float W = static_cast<float>(fbW_), H = static_cast<float>(fbH_);
+    ui_.textCentered(W / 2, H * 0.18f, "SWARM COMMANDER", 6.0f, kAccent);
+    ui_.textCentered(W / 2, H * 0.18f + 56, "Drone swarm tower defense  -  OpenMP + OpenGL", 1.8f, kDim);
+
+    const float bw = 360, bh = 56, bx = W / 2 - bw / 2;
+    float y = H * 0.42f;
+    if (button({bx, y, bw, bh}, "START GAME", true, 2.6f)) screen_ = Screen::DIFFICULTY;
+    y += bh + 16;
+    if (button({bx, y, bw, bh}, "HOW TO PLAY / CONTROLS", true, 2.2f)) { helpReturn_ = Screen::MENU; screen_ = Screen::HELP; }
+    y += bh + 16;
+    if (button({bx, y, bw, bh}, "EXIT GAME", true, 2.6f)) quit_ = true;
+
+    char buf[128];
+    if (opt_.seedGiven) std::snprintf(buf, sizeof(buf), "Map seed: %llu (from --seed)", static_cast<unsigned long long>(opt_.seed));
+    else std::snprintf(buf, sizeof(buf), "Map seed: random each game (use --seed N for a fixed map)");
+    ui_.textCentered(W / 2, H - 70, buf, 1.5f, kDim);
+    std::snprintf(buf, sizeof(buf), "OpenMP threads: %d / %d   ([ and ] to change)", threads_, maxThreads_);
+    ui_.textCentered(W / 2, H - 48, buf, 1.5f, kDim);
+}
+
+void App::drawMenuBackground(float t) {
     const float W = static_cast<float>(fbW_), H = static_cast<float>(fbH_);
     // Decorative drifting swarm (drawn in screen space with the instanced renderer).
     computeWorldView(0, 0, W, H);
@@ -939,23 +1103,71 @@ void App::drawMenu(float t) {
         sprites_.add(x, y, std::cos(t * 0.8f + i) * 0.25f, static_cast<float>(sprites::artSize(spr)), spr, frame,
                      tint[0], tint[1], tint[2], 0.35f);
     }
-    ui_.textCentered(W / 2, H * 0.18f, "SWARM COMMANDER", 6.0f, kAccent);
-    ui_.textCentered(W / 2, H * 0.18f + 56, "Drone swarm tower defense  -  OpenMP + OpenGL", 1.8f, kDim);
+}
 
-    const float bw = 360, bh = 56, bx = W / 2 - bw / 2;
-    float y = H * 0.42f;
-    if (button({bx, y, bw, bh}, "START GAME", true, 2.6f)) startGame(false);
-    y += bh + 16;
-    if (button({bx, y, bw, bh}, "HOW TO PLAY / CONTROLS", true, 2.2f)) { helpReturn_ = Screen::MENU; screen_ = Screen::HELP; }
-    y += bh + 16;
-    if (button({bx, y, bw, bh}, "EXIT GAME", true, 2.6f)) quit_ = true;
+void App::drawDifficultySelect(float t) {
+    drawMenuBackground(t);
+    const float W = static_cast<float>(fbW_), H = static_cast<float>(fbH_);
+    ui_.textCentered(W / 2, H * 0.12f, "SELECT DIFFICULTY", 4.6f, kAccent);
+    ui_.textCentered(W / 2, H * 0.12f + 48, "1 / 2 / 3 or Up/Down + Enter to choose   -   Esc: back", 1.6f, kDim);
 
-    char buf[128];
-    if (opt_.seedGiven) std::snprintf(buf, sizeof(buf), "Map seed: %llu (from --seed)", static_cast<unsigned long long>(opt_.seed));
-    else std::snprintf(buf, sizeof(buf), "Map seed: random each game (use --seed N for a fixed map)");
-    ui_.textCentered(W / 2, H - 70, buf, 1.5f, kDim);
-    std::snprintf(buf, sizeof(buf), "OpenMP threads: %d / %d   ([ and ] to change)", threads_, maxThreads_);
-    ui_.textCentered(W / 2, H - 48, buf, 1.5f, kDim);
+    const float cw = std::min(640.0f, W - 80), ch = 92, cx = W / 2 - cw / 2;
+    float y = H * 0.30f;
+    for (int k = 0; k < kDifficultyCount; ++k) {
+        const DifficultySettings& d = kDifficulties[k];
+        const Color c = difficultyColor(d);
+        const Rect r{cx, y, cw, ch};
+        const bool hover = r.contains(mx_, my_);
+        if (hover) diffCursor_ = k;
+        const bool lit = diffCursor_ == k;
+        ui_.rectTL(r.x, r.y, r.w, r.h, Color(0.05f, 0.06f, 0.08f, 0.92f));
+        ui_.rectTL(r.x, r.y, r.w, r.h, c.withAlpha(lit ? 0.24f : 0.10f));
+        ui_.rectTL(r.x, r.y, 8, r.h, c);
+        ui_.rectOutline(r.x, r.y, r.w, r.h, lit ? 3.0f : 1.5f, lit ? c : c.scaled(0.55f));
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%d   %s", k + 1, d.name);
+        ui_.text(r.x + 28, r.y + 16, buf, 3.4f, c);
+        ui_.textFit(r.x + 28, r.y + 58, d.description, 1.65f, r.w - 44, lit ? kText : kDim);
+        std::snprintf(buf, sizeof(buf), "Core %.0f HP", kCoreMaxHealth * d.coreHealth);
+        ui_.text(r.x + r.w - 16 - ShapeBatch::textWidth(buf, 1.5f), r.y + 22, buf, 1.5f, kDim);
+        if (hover && click_) {
+            clickUsed_ = true;
+            difficulty_ = static_cast<Difficulty>(k);
+            startGame(false);
+            return;
+        }
+        y += ch + 18;
+    }
+    y += 10;
+    if (button({W / 2 - 120, y, 240, 48}, "BACK  (Esc)", true, 2.2f)) screen_ = Screen::MENU;
+}
+
+void App::drawModeBadge() {
+    const DifficultySettings& d = sim_.diff();
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "MODE: %s", d.name);
+    const float s = 1.9f, w = ShapeBatch::textWidth(buf, s) + 20, x = kPanelW + 10, y = 10;
+    ui_.rectTL(x, y, w, 28, Color(0.03f, 0.04f, 0.06f, 0.85f));
+    ui_.rectOutline(x, y, w, 28, 1.5f, difficultyColor(d));
+    ui_.text(x + 10, y + 7, buf, s, difficultyColor(d));
+}
+
+// --preview play: fixed seed; the self-test bot plays (headless, same as --selftest)
+// until the preview round has been running for a while, then the window shows it.
+void App::runPreview() {
+    opt_.seedGiven = true;   // fixed map so the modes are comparable
+    startGame(false);
+    AutoBot bot;
+    uint64_t roundSeen = UINT64_MAX;
+    for (int t = 0; t < 400000 && sim_.phase != Phase::GAME_OVER; ++t) {
+        bot.act(sim_);
+        sim_.step();
+        if (sim_.round() >= opt_.previewRound && sim_.phase == Phase::ROUND) {
+            if (roundSeen == UINT64_MAX) roundSeen = sim_.tick;
+            if (sim_.tick - roundSeen >= static_cast<uint64_t>(opt_.previewSeconds / kSimDt)) break;
+        }
+    }
+    std::printf("Preview: %s, round %d, %d enemies on the map\n", sim_.diff().name, sim_.round(), sim_.enemies.size());
 }
 
 void App::drawHelp() {
@@ -978,7 +1190,9 @@ void App::drawHelp() {
     if (kAllowBuildDuringRound) left.push_back("You can keep building while a round is running.");
     left.push_back("");
     left.push_back("#CRYSTALS (the currency)");
-    std::snprintf(b, sizeof(b), "You start with %d. Earn more from:", kStartingCrystals); left.push_back(b);
+    const DifficultySettings& hd = gameActive_ ? sim_.diff() : difficultySettings(difficulty_);
+    std::snprintf(b, sizeof(b), "You start with %.0f. Earn more from:", std::round(kStartingCrystals * hd.startingCrystals));
+    left.push_back(b);
     left.push_back(" - Miner Drones (deposited automatically)");
     left.push_back(" - destroyed enemies (collected automatically)");
     std::snprintf(b, sizeof(b), " - a bonus for every round you clear (%d + %d x round)", kRoundBonusBase, kRoundBonusPerRound);
@@ -995,21 +1209,22 @@ void App::drawHelp() {
     right.push_back("   each phase (each build phase and each round).");
     std::snprintf(b, sizeof(b), "Gunner (%d): fast single-target shots, medium range.", kDrones[1].cost); right.push_back(b);
     std::snprintf(b, sizeof(b), "Bomb (%d): slow explosive shells with splash damage.", kDrones[2].cost); right.push_back(b);
-    std::snprintf(b, sizeof(b), "Kamikaze (%d): one use. Select it and press K (or", kDrones[3].cost); right.push_back(b);
-    right.push_back("   ACTIVATE). It dives at the first enemy in its range,");
-    right.push_back("   destroys it and blasts everything around it.");
+    std::snprintf(b, sizeof(b), "Kamikaze Factory (%d): builds kamikaze drones. After", kDrones[3].cost); right.push_back(b);
+    right.push_back("   placing it, click again to plant its beacon. Drones fly");
+    right.push_back("   to enemies in the beacon's circle and explode on impact.");
     right.push_back("");
     right.push_back("#CONTROLS");
     right.push_back("Left click     shop entry / place drone / select drone");
     right.push_back("Right click    cancel placement / deselect");
-    right.push_back("1 2 3 4        pick Miner / Gunner / Bomb / Kamikaze");
+    right.push_back("1 2 3 4        pick Miner / Gunner / Bomb / Kamikaze Factory");
     right.push_back("Shift+click    place several of the same drone");
     right.push_back("Space          start the round");
-    right.push_back("K              activate the selected Kamikaze");
+    right.push_back("B              move the selected factory's beacon");
     right.push_back("Z  X  C        upgrade path 1 / 2 / 3 of selected drone");
     right.push_back("Delete         sell the selected drone");
     std::snprintf(b, sizeof(b), "F              fast-forward (%dx)", kFastForwardSpeed); right.push_back(b);
-    std::snprintf(b, sizeof(b), "A              auto start rounds (after %.0fs)", kAutoStartDelay); right.push_back(b);
+    std::snprintf(b, sizeof(b), "A              auto start rounds (after %.1fs)", kAutoStartDelay * hd.autoStartDelay);
+    right.push_back(b);
     right.push_back("Esc            cancel placement / pause menu");
     right.push_back("[  ]           halve / double OpenMP threads");
     right.push_back("G              spatial grid <-> brute-force sensing");
@@ -1057,7 +1272,7 @@ void App::drawGameOver() {
     ui_.rectOutline(px, py, pw, ph, 2.0f, kBad);
     ui_.textCentered(W / 2, py + 24, "CORE DESTROYED", 3.6f, kBad);
     char buf[128];
-    std::snprintf(buf, sizeof(buf), "You reached round %d", sim_.round());
+    std::snprintf(buf, sizeof(buf), "You reached round %d on %s", sim_.round(), sim_.diff().name);
     ui_.textCentered(W / 2, py + 80, buf, 2.2f, kText);
     std::snprintf(buf, sizeof(buf), "Score %d   -   %d enemies destroyed", sim_.stats.score, sim_.stats.enemiesDestroyed);
     ui_.textCentered(W / 2, py + 112, buf, 1.7f, kText);

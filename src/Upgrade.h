@@ -8,6 +8,7 @@ struct DroneStats {
     float range = 0, damage = 0, fireInterval = 0, blastRadius = 0, projectileSpeed = 0;
     float mineRate = 0, storage = 0;
     int pierce = 0;
+    int capacity = 0;   // Kamikaze Factory hangar slots
 };
 
 // Upgrade rules over the data tables in Config.h.
