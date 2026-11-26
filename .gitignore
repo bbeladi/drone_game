@@ -13,3 +13,4 @@ last_game.replay
 
 # Atlas / screenshot previews
 *.png
+build_old/

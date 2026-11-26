@@ -30,6 +30,11 @@ void ShapeBatch::rectOutline(float x, float y, float w, float h, float t, const 
     rectTL(x + w - t, y, t, h, c);
 }
 
+void ShapeBatch::roundRect(float cx, float cy, float w, float h, float radius, const Color& c, float rot) {
+    const float r = clamp(radius, 0.0f, 0.5f * std::min(w, h));
+    items.push_back({cx, cy, w, h, rot, static_cast<float>(SHAPE_ROUNDRECT), r, 0.0f, c.r, c.g, c.b, c.a});
+}
+
 void ShapeBatch::circle(float cx, float cy, float r, const Color& c) {
     items.push_back({cx, cy, 2 * r, 2 * r, 0.0f, static_cast<float>(SHAPE_CIRCLE), 0.0f, 0.0f, c.r, c.g, c.b, c.a});
 }
@@ -101,6 +106,7 @@ out vec2 vUv;
 out vec4 vColor;
 flat out float vKind;
 flat out float vParam;
+flat out vec2 vSize;
 void main() {
     vec2 local = aCorner * aRect.zw;
     float c = cos(aParams.x), s = sin(aParams.x);
@@ -110,6 +116,7 @@ void main() {
     vColor = aColor;
     vKind = aParams.y;
     vParam = aParams.z;
+    vSize = aRect.zw;
 }
 )";
 
@@ -118,10 +125,17 @@ in vec2 vUv;
 in vec4 vColor;
 flat in float vKind;
 flat in float vParam;
+flat in vec2 vSize;
 out vec4 FragColor;
 void main() {
     float a = 1.0;
-    if (vKind > 0.5 && vKind < 2.5) {            // circle / ring
+    if (vKind > 3.5) {                           // rounded rect, vParam = corner radius
+        vec2 hs = vSize * 0.5;                   // ("half" is a reserved word in GLSL)
+        vec2 q = abs(vUv * hs) - (hs - vec2(vParam));
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - vParam;
+        float aa = max(fwidth(d), 1e-4);
+        a = 1.0 - smoothstep(-aa, 0.0, d);
+    } else if (vKind > 0.5 && vKind < 2.5) {     // circle / ring
         float d = length(vUv);
         float aa = max(fwidth(d), 1e-4);
         a = 1.0 - smoothstep(1.0 - aa, 1.0, d);
@@ -129,7 +143,7 @@ void main() {
             float inner = 1.0 - vParam;
             a *= smoothstep(inner - aa, inner, d);
         }
-    } else if (vKind > 2.5) {                    // triangle pointing +X
+    } else if (vKind > 2.5) {                    // triangle pointing +X (kind 3)
         if (abs(vUv.y) > (1.0 - vUv.x) * 0.5) discard;
     }
     if (a <= 0.0) discard;

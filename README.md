@@ -81,8 +81,16 @@ everything spent on that drone.
 destroyed (collected automatically: the crystals fly to the Core), and from the
 round-completion bonus of 100 + 20 × round.
 
-**Win / lose.** Enemies that reach the Core damage it (100 HP). At 0 HP the
-game is over. Score comes from destroyed enemies plus 100 × round for every
+**The battlefield.** The map is a grassy battlefield with dirt roads, woods,
+shell craters, sandbag walls, and burnt-out wrecks (decoration only: you can
+build over them). Your Core is a walled **home base** on the right: a concrete
+perimeter wall, a sliding gate, a guard booth, four hangar tents, watchtowers,
+and supply crates. Every enemy road leads to the gate in its front wall, and
+the whole compound is off-limits for building. The base starts smoking and
+then burning as it takes damage.
+
+**Win / lose.** Enemies that get through the gate damage the base (100 HP). At
+0 HP the game is over. Score comes from destroyed enemies plus 100 × round for every
 round cleared.
 
 All balance numbers are in **`src/Config.h`**.
@@ -171,8 +179,12 @@ between them.
   (every enemy, every placed drone, and the explosions) are drawn in one
   `glDrawArraysInstanced` call**, and the shop/panel icons (the same sprites)
   in one more.
-- **Everything else:** the map, Core, projectiles, range rings, and GUI go
-  through an instanced shape renderer. Text uses `stb_easy_font`.
+- **Everything else:** the map, home base, scenery, projectiles, range rings,
+  and GUI go through an instanced shape renderer (rects, circles, rings,
+  triangles, rounded rects). Text uses `stb_easy_font`. The static scenery is
+  generated once per map from the seed (`src/Battlefield.cpp`) and the base is
+  built from shapes in `src/HomeBase.cpp`; their colors and sizes are named
+  constants at the top of each file.
 - **Cost:** switching from flat arrowheads to sprites made no measurable
   difference. At 5,000 drones with 8 threads a frame takes 1.08 → 1.11 ms
   (≈ 900 FPS). The max drones at 60 FPS with 8 threads went from 25,292 to
@@ -251,4 +263,4 @@ panel on the right.
 | 9 | GUI: main menu, help, pause, game over, shop panel, upgrade panel, HUD | ✅ Built (needs play-test) |
 | 10 | Fixed-seed record/replay and determinism verification | ✅ Done (`--selftest` and `--replay` pass) |
 | 11 | Benchmark mode with live results and CSV | ✅ Done (short run verified) |
-| 12 | Balance, polish, report | In progress: pixel-art sprite atlas done |
+| 12 | Balance, polish, report | In progress: pixel-art sprite atlas done; battlefield scenery + walled home base written (needs build + play-test) |

@@ -60,6 +60,8 @@ add_executable(swarm_commander
     src/SpriteRenderer.cpp
     src/SpriteAtlas.cpp
     src/ShapeRenderer.cpp
+    src/HomeBase.cpp
+    src/Battlefield.cpp
 )
 
 target_include_directories(swarm_commander PRIVATE src "${GLAD_INCLUDE_DIR}" "${stb_SOURCE_DIR}")

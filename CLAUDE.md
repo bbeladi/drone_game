@@ -15,8 +15,13 @@ and flags). `PROPOSAL.md` (old ASCII design) is superseded.
 
 ## Gameplay spec
 - **Map**: the Core, 1–3 spawn points on the left edge, and Manhattan-style
-  polyline paths to the Core, all generated from the seed. Drones can't be
-  placed on paths, on the Core, or overlapping other drones.
+  polyline paths to the Core, all generated from the seed. The Core is drawn
+  as a walled **home base** (square, `kBaseHalfSize`); every path ends on a
+  shared approach road below it and enters through the gate in the bottom
+  wall (`kBaseGate*`). Drones can't be placed on paths, on the base footprint,
+  or overlapping other drones.
+- **Scenery** (grass, dirt roads, trees, craters, sandbags, wrecks) is
+  decoration only and never affects gameplay; drones may be built on it.
 - **Placeable drones** (never take damage; 2–3 upgrade paths × 3 tiers; at most
   2 paths upgraded per drone; selling refunds 70% of total spent):
   - **Miner**: crystals/s up to `storage` per phase (each build phase and each
@@ -120,7 +125,14 @@ and flags). `PROPOSAL.md` (old ASCII design) is superseded.
 - `CommandBase` (Core), `ScoreManager`, `EnergyCrystal` (drop visuals): reused.
 - `Modes.*`: `AutoBot`, `--selftest`, `--replay`, replay save, `round_log.csv`.
 - `Game.*`: window, screens, input, UI panels, world drawing, benchmark mode + CSV.
-- `ShapeRenderer.*`: instanced shapes + stb_easy_font text.
+- `ShapeRenderer.*`: instanced shapes (rect, circle, ring, triangle, rounded
+  rect) + stb_easy_font text.
+- `HomeBase.*`: home base visuals only (pad, painted lines, tents, crates,
+  booth, towers, walls, gate, damage smoke, health bar). Layout/colors are
+  constants at the top of the .cpp, authored for a 240×240 base and scaled to
+  `kBaseHalfSize`. Footprint/gate gameplay values stay in `Config.h`.
+- `Battlefield.*`: static scenery, seeded from the map seed with its own
+  render-only hash stream; built once per map and cached in `Game.cpp`.
 - `SpriteAtlas.*`: **pixel art drawn in code** into one 256×256 atlas (8×8
   cells of 32 px).
   - 6 frames per drone (3 rotor × LED on/off), cell = sprite*6 + frame.
@@ -147,7 +159,10 @@ and flags). `PROPOSAL.md` (old ASCII design) is superseded.
     `round_log.csv`. *(done; passes)*
 11. Benchmark mode: live table + `benchmark_results.csv`. *(done; short run verified)*
 12. **Balance + polish + report**: in progress. Pixel-art sprite atlas done
-    (verified: self-test checksum unchanged, benchmark within noise). Use
+    (verified: self-test checksum unchanged, benchmark within noise).
+    Battlefield scenery + walled home base with gate entrance written
+    (paths now end inside the gate, so the self-test checksum changes once;
+    must re-run `--selftest` and regenerate `selftest.replay`). Use
     play-test feedback.
 
 ## Decisions made without the user (revisit if they object)

@@ -12,7 +12,7 @@ struct Color {
     Color scaled(float k) const { return Color(r * k, g * k, b * k, a); }
 };
 
-enum ShapeKind { SHAPE_RECT = 0, SHAPE_CIRCLE = 1, SHAPE_RING = 2, SHAPE_TRIANGLE = 3 };
+enum ShapeKind { SHAPE_RECT = 0, SHAPE_CIRCLE = 1, SHAPE_RING = 2, SHAPE_TRIANGLE = 3, SHAPE_ROUNDRECT = 4 };
 
 struct ShapeInstance {
     float x, y, w, h;           // center + full size
@@ -31,6 +31,8 @@ public:
     void rect(float cx, float cy, float w, float h, const Color& c, float rot = 0.0f);
     void rectTL(float x, float y, float w, float h, const Color& c);
     void rectOutline(float x, float y, float w, float h, float t, const Color& c);
+    // Rectangle with rounded corners (corner radius in the same units as w/h).
+    void roundRect(float cx, float cy, float w, float h, float radius, const Color& c, float rot = 0.0f);
     void circle(float cx, float cy, float r, const Color& c);
     void ring(float cx, float cy, float r, float thickness, const Color& c);
     void triangle(float cx, float cy, float size, float rot, const Color& c);

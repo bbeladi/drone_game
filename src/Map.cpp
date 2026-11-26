@@ -2,6 +2,7 @@
 #include "Config.h"
 
 #include <algorithm>
+#include <cmath>
 
 float distancePointSegment(const Vector2& p, const Vector2& a, const Vector2& b) {
     const Vector2 ab = b - a;
@@ -45,6 +46,12 @@ void Map::generate(uint64_t s) {
     const int numPaths = cfg::kMinPaths + std::min(span - 1, static_cast<int>(rnd() * span));
     const float yMin = 100.0f, yMax = cfg::kWorldH - 100.0f;
 
+    // Every path finishes on the same approach road: along the bottom of the
+    // base, then up through the gate to a point just inside the wall.
+    const float approachY = core.y + cfg::kBaseHalfSize + cfg::kBaseApproachGap;
+    const float gateX = core.x + cfg::kBaseGateOffsetX;
+    const float entryY = core.y + cfg::kBaseHalfSize - cfg::kBaseEntryDepth;
+
     for (int k = 0; k < numPaths; ++k) {
         Path path;
         // Spawns are spread over the left edge in vertical bands so paths differ.
@@ -53,12 +60,13 @@ void Map::generate(uint64_t s) {
         path.pts.push_back(Vector2(0.0f, y));
         for (int t = 0; t < cfg::kPathTurns; ++t) {
             const float x = core.x * (t + 1) / (cfg::kPathTurns + 1) + (rnd() - 0.5f) * 80.0f;
-            const float ny = (t == cfg::kPathTurns - 1) ? core.y : yMin + rnd() * (yMax - yMin);
+            const float ny = (t == cfg::kPathTurns - 1) ? approachY : yMin + rnd() * (yMax - yMin);
             path.pts.push_back(Vector2(x, y));
             path.pts.push_back(Vector2(x, ny));
             y = ny;
         }
-        path.pts.push_back(core);
+        path.pts.push_back(Vector2(gateX, approachY));
+        path.pts.push_back(Vector2(gateX, entryY));
         path.build();
         paths.push_back(path);
     }
@@ -74,6 +82,8 @@ float Map::distanceToPaths(const Vector2& p) const {
 
 bool Map::isBuildable(const Vector2& p, float r) const {
     if (p.x < r || p.y < r || p.x > cfg::kWorldW - r || p.y > cfg::kWorldH - r) return false;
-    if (Vector2::distance(p, core) < cfg::kCoreRadius + r) return false;
+    // The walled compound (walls, tents, booth, towers, crates) is solid.
+    if (std::fabs(p.x - core.x) < cfg::kBaseHalfSize + r && std::fabs(p.y - core.y) < cfg::kBaseHalfSize + r)
+        return false;
     return distanceToPaths(p) >= cfg::kPathHalfWidth + r;
 }

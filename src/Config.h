@@ -16,8 +16,16 @@ constexpr int   kMinPaths      = 1;         // enemy spawn points / paths per ma
 constexpr int   kMaxPaths      = 3;
 constexpr int   kPathTurns     = 4;         // vertical legs per path
 constexpr float kPathHalfWidth = 22.0f;
-constexpr float kCoreRadius    = 44.0f;
 constexpr float kDroneRadius   = 18.0f;     // placed-drone footprint
+
+// Home base (the Core): a square walled compound centered on Map::core.
+// Paths enter through the gate in the bottom wall. The whole footprint is
+// unbuildable. Interior layout/colors are in HomeBase.cpp.
+constexpr float kBaseHalfSize    = 120.0f;  // half the side of the walled square
+constexpr float kBaseGateOffsetX = 52.0f;   // gate center, x offset from the base center (+ = right)
+constexpr float kBaseGateWidth   = 64.0f;   // opening in the bottom wall (> 2 * kPathHalfWidth)
+constexpr float kBaseApproachGap = 56.0f;   // approach road runs this far below the bottom wall
+constexpr float kBaseEntryDepth  = 46.0f;   // path ends this far inside the gate (enemies hit the base there)
 constexpr float kGridCellSize  = 32.0f;     // spatial grid cell size
 
 // ---------------------------------------------------------- Rules / economy

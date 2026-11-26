@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+#include "Battlefield.h"
+#include "HomeBase.h"
 #include "Modes.h"
 #include "ShapeRenderer.h"
 #include "Simulation.h"
@@ -171,6 +173,8 @@ private:
     ShapeRenderer shapes_;
     SpriteRenderer spriteRenderer_;
     ShapeBatch under_, over_, ui_;
+    ShapeBatch terrain_;                     // static battlefield scenery, rebuilt when the map changes
+    uint64_t terrainSeed_ = UINT64_MAX;
     SpriteBatch sprites_, uiSprites_;   // world sprites (1 instanced draw), UI icons (1 instanced draw)
 
     GameOptions opt_;
@@ -555,43 +559,27 @@ void App::computeWorldView(float ax, float ay, float aw, float ah) {
 
 void App::drawWorld(bool interactiveMap) {
     const float t = static_cast<float>(time_);
-    // Ground + faint grid.
-    under_.rectTL(0, 0, kWorldW, kWorldH, Color(0.075f, 0.09f, 0.12f));
-    for (float x = 100; x < kWorldW; x += 100) under_.rectTL(x, 0, 1.2f, kWorldH, Color(1, 1, 1, 0.03f));
-    for (float y = 100; y < kWorldH; y += 100) under_.rectTL(0, y, kWorldW, 1.2f, Color(1, 1, 1, 0.03f));
-
-    // Paths (border, then fill).
-    for (int pass = 0; pass < 2; ++pass) {
-        const float w = kPathHalfWidth * 2 + (pass == 0 ? 6.0f : 0.0f);
-        const Color c = pass == 0 ? Color(0.22f, 0.26f, 0.32f) : Color(0.13f, 0.15f, 0.19f);
-        for (const Path& p : sim_.map.paths) {
-            for (size_t i = 1; i < p.pts.size(); ++i) under_.line(p.pts[i - 1], p.pts[i], w, c);
-            for (const Vector2& v : p.pts) under_.rect(v.x, v.y, w, w, c);
-        }
+    // Battlefield scenery (grass, dirt roads, trees...): built once per map, copied each frame.
+    if (terrainSeed_ != sim_.map.seed) {
+        buildBattlefield(sim_.map, terrain_);
+        terrainSeed_ = sim_.map.seed;
     }
+    under_.items.insert(under_.items.end(), terrain_.items.begin(), terrain_.items.end());
+
     // Moving chevrons show the direction enemies travel.
     for (const Path& p : sim_.map.paths)
         for (float d = std::fmod(t * 40.0f, 80.0f); d < p.length; d += 80.0f) {
             Vector2 pos, dir;
             p.sample(d, pos, dir);
-            under_.triangle(pos.x, pos.y, 6.0f, std::atan2(dir.y, dir.x), Color(1, 1, 1, 0.06f));
+            under_.triangle(pos.x, pos.y, 6.0f, std::atan2(dir.y, dir.x), Color(0.2f, 0.14f, 0.08f, 0.35f));
         }
     // Spawn points.
     for (const Path& p : sim_.map.paths) {
         under_.circle(p.pts[0].x, p.pts[0].y, 30.0f, kBad.withAlpha(0.12f));
         under_.ring(p.pts[0].x, p.pts[0].y, 30.0f, 3.0f, kBad.withAlpha(0.7f));
     }
-    // Core.
-    const Vector2 c = sim_.map.core;
-    const float hpFrac = clamp(sim_.core.health / sim_.core.maxHealth, 0.0f, 1.0f);
-    const Color coreCol = Color(0.25f + 0.75f * (1 - hpFrac), 0.55f + 0.3f * hpFrac, 1.0f * hpFrac + 0.2f);
-    under_.circle(c.x, c.y, kCoreRadius + 14 + 3 * std::sin(t * 2), coreCol.withAlpha(0.10f));
-    under_.circle(c.x, c.y, kCoreRadius, Color(0.08f, 0.12f, 0.18f));
-    under_.ring(c.x, c.y, kCoreRadius, 6.0f, coreCol);
-    under_.rect(c.x, c.y, kCoreRadius * 0.9f, kCoreRadius * 0.9f, coreCol.withAlpha(0.8f), t * 0.6f);
-    under_.circle(c.x, c.y, kCoreRadius * 0.28f, Color(0.9f, 0.95f, 1.0f));
-    under_.rectTL(c.x - 40, c.y - kCoreRadius - 18, 80, 7, Color(0, 0, 0, 0.6f));
-    under_.rectTL(c.x - 40, c.y - kCoreRadius - 18, 80 * hpFrac, 7, hpFrac > 0.3f ? kGood : kBad);
+    // Home base (the Core): walled compound + health bar.
+    HomeBase(sim_.map.core).draw(under_, over_, sim_.core.health, sim_.core.maxHealth, t);
 
     // Enemy drones -> sprite instances (filled in parallel), drawn in ONE instanced call
     // together with the placed drones and explosions below.
