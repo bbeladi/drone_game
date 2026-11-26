@@ -1,0 +1,15 @@
+# CMake build output (regenerate with cmake -S . -B build)
+build/
+out/
+
+# Visual Studio / IDE
+.vs/
+*.user
+*.suo
+.vscode/
+
+# Per-session output (overwritten every time you play)
+last_game.replay
+
+# Atlas / screenshot previews
+*.png
